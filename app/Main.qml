@@ -32,8 +32,12 @@ Scope {
   readonly property color muted: omagram.ink(Model.readableColor(Commons.Color.muted, omagram.background, omagram.foreground, 4.5))
 
   function ink(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+
+  function tinted(c) { return Qt.rgba(c.r, c.g, c.b, c.a) }
   readonly property color urgent: Commons.Color.urgent
-  readonly property color selected: Commons.Color.menu.selectedBackground
+  // The row under the cursor. Some themes fill the menu selection solid (Moodpeak: bright teal) for
+  // menus that also swap the text colour; our rows keep theirs, so a solid fill is cut to a tint.
+  readonly property color selected: omagram.tinted(Model.selectionTint(Commons.Color.menu.selectedBackground))
   readonly property string fontFamily: Style.font.menuFamily
   readonly property string glyphFamily: Style.font.family
 

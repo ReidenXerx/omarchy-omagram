@@ -32,7 +32,7 @@ Item {
   property color foreground: Commons.Color.menu.text
   property color accent: Commons.Color.accent
   property color urgent: Commons.Color.urgent
-  property color selected: Commons.Color.menu.selectedBackground
+  property color selected: quick.tinted(Model.selectionTint(Commons.Color.menu.selectedBackground))
   property string fontFamily: Style.font.menuFamily
 
   // Text that reads on this ground, as in the window: the theme's text colour that stands out more, and the
@@ -56,6 +56,8 @@ Item {
   signal focusReturned()   // a full-screen photo or video closed: a host that let the keyboard go takes it back
 
   function ink(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+
+  function tinted(c) { return Qt.rgba(c.r, c.g, c.b, c.a) }
 
   // The first key you have for an action, written as the window writes keys.
   function keyText(id) { return Keymap.label(Keymap.keysFor(quick.keys, id)[0] || "") }

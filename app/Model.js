@@ -1500,6 +1500,14 @@ function bestTextColor(ground, candidates) {
   return best
 }
 
+// The fill for the row under the cursor. Rows keep their own text colours, so a theme that fills its menu
+// selection solid (and swaps the text to match) would hide them: a fill above `limit` opacity is cut to it.
+function selectionTint(fill, limit) {
+  var most = limit === undefined ? 0.22 : limit
+  var a = fill.a === undefined ? 1 : fill.a
+  return { r: fill.r, g: fill.g, b: fill.b, a: Math.min(a, most) }
+}
+
 // Text on a filled shape (a count on a badge, a primary button): the first of `inks` that reads at `minimum`,
 // or else whichever of them, white and black reads best.
 function inkOnFill(fill, inks, minimum) {
