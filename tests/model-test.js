@@ -8,7 +8,7 @@ const assert = require("assert")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "app", "Model.js"), "utf8").replace(/^\.pragma library\s*$/m, "")
 const box = {}
-vm.runInNewContext(source + "\nthis.M = { CHATS_MAX, MESSAGES_MAX, compareOrder, orderIn, pinnedIn, sortChats, upsertChat, upsertKnown, chatsIn, listTabs, findChat, indexOfChat, filterChats, unreadTotal, mergeMessages, replaceMessage, removeMessages, patchMessage, findMessage, oldestId, lastOwnEditable, incomingIds, readRequests, hexOf, contentLabel, previewOf, sameRun, sameDay, listTime, dayLabel, clock, initials, validApiId, validApiHash, cleanPhone, validCode, safeUrl, richText, statusText, withAction, activeActions, actionText, receipt, updatePoll, albumStart, inAlbumAfterFirst, latestKeyboard, MUTE_FOREVER, chatTitle, messageMenu, muteMenu, muteSeconds, chatMenu, hasUnread, stealthItem, isStealth, blockActions, albumIds, toggleSelection, selectedIds, selectionText, reactionChosen, selectedMessages, reactionAdds, riskyFile, saveName, forwardTargets, agoText, sessionTitle, sessionDetail, storageText, memberCountText, infoSubtitle, infoDetails, infoActions, infoTabs, firstLink, sharedRow, memberDetail, sortContacts, usernameQuery, newChatRows, contactDetail, historyKey, isHistoryOf, mergeTopics, topicColor, topicLetter, customEmojiIds, stillStickerFile, secretStateText, schedulePresets, scheduleText, sendMenu, rescheduleMenu, sendChoice, scheduledOrder, scheduleDay, startsDay, dayHeading, storyChats, findStories, storiesUnread, firstStoryId, storyStep, listEdits, syncRows, rowMessage, NO_MESSAGE, markdownToggle, suggestToken, mentionText, commandText, matchCommands, attachmentKind, composerBlock, joinText, publicQuery, publicChatDetail, repliesText, playbackRate, noteFrame, nextSpeed, speedLabel, profileProblem, profileError, profileValue, profileChat, privacyText, nextPrivacy, ttlText, nextTtl, passwordText, blockedText, passwordSteps, passwordStepProblem, passwordError, autoDownload, downloadText, nextDownloadRule, scopeText, previewsText, folderSummary, newFolder, folderProblem, movedFolders, moreMenu, diceMenu, parseLocation, locationText, pollProblem, parseDay, composerLink, autoDeleteText, nextAutoDelete, autoDeleteMenu, autoDeleteSeconds, parseProxyAddress, isProxyLink, proxyLinkUrl, proxySteps, proxyStepProblem, proxyText, connectionText, colorLuminance, colorContrast, mixColors, readableColor, bestTextColor, inkOnFill, selectionTint, soundStyleText, nextSoundStyle, inlineQuery, inlineTitle, inlineThumb, idList }", box)
+vm.runInNewContext(source + "\nthis.M = { CHATS_MAX, MESSAGES_MAX, compareOrder, orderIn, pinnedIn, sortChats, upsertChat, upsertKnown, chatsIn, listTabs, findChat, indexOfChat, filterChats, unreadTotal, mergeMessages, replaceMessage, removeMessages, patchMessage, findMessage, oldestId, lastOwnEditable, incomingIds, readRequests, hexOf, contentLabel, previewOf, sameRun, sameDay, listTime, dayLabel, clock, initials, validApiId, validApiHash, cleanPhone, validCode, safeUrl, richText, statusText, withAction, activeActions, actionText, receipt, updatePoll, albumStart, inAlbumAfterFirst, latestKeyboard, MUTE_FOREVER, chatTitle, messageMenu, muteMenu, muteSeconds, chatMenu, hasUnread, stealthItem, isStealth, blockActions, albumIds, toggleSelection, selectedIds, selectionText, reactionChosen, selectedMessages, reactionAdds, riskyFile, saveName, forwardTargets, agoText, sessionTitle, sessionDetail, storageText, memberCountText, infoSubtitle, infoDetails, infoActions, infoTabs, firstLink, sharedRow, memberDetail, sortContacts, usernameQuery, newChatRows, contactDetail, historyKey, isHistoryOf, mergeTopics, topicColor, topicLetter, customEmojiIds, richCustomEmojiIds, richTextWithPrefix, stillStickerFile, secretStateText, schedulePresets, scheduleText, sendMenu, rescheduleMenu, sendChoice, scheduledOrder, scheduleDay, startsDay, dayHeading, storyChats, findStories, storiesUnread, firstStoryId, storyStep, listEdits, syncRows, rowMessage, NO_MESSAGE, markdownToggle, suggestToken, mentionText, commandText, matchCommands, attachmentKind, composerBlock, joinText, publicQuery, publicChatDetail, repliesText, playbackRate, noteFrame, nextSpeed, speedLabel, profileProblem, profileError, profileValue, profileChat, privacyText, nextPrivacy, ttlText, nextTtl, passwordText, blockedText, passwordSteps, passwordStepProblem, passwordError, autoDownload, downloadText, nextDownloadRule, scopeText, previewsText, folderSummary, newFolder, folderProblem, movedFolders, moreMenu, diceMenu, parseLocation, locationText, pollProblem, parseDay, composerLink, autoDeleteText, nextAutoDelete, autoDeleteMenu, autoDeleteSeconds, parseProxyAddress, isProxyLink, proxyLinkUrl, proxySteps, proxyStepProblem, proxyText, connectionText, colorLuminance, colorContrast, mixColors, readableColor, bestTextColor, inkOnFill, selectionTint, soundStyleText, nextSoundStyle, inlineQuery, inlineTitle, inlineThumb, idList }", box)
 const M = box.M
 // A list as QML hands one to a delegate through modelData: an instance of Array that Array.isArray
 // does not recognise and concat does not spread. Made inside the context, whose Array is its own.
@@ -922,6 +922,91 @@ test("a solid menu selection is cut to a tint; a theme's own tint is kept", () =
   assert.strictEqual(solid.a, 0.22)
   assert.strictEqual(M.selectionTint({ r: 1, g: 1, b: 1, a: 0.08 }).a, 0.08)
   assert.strictEqual(M.selectionTint({ r: 1, g: 1, b: 1 }).a, 0.22)
+})
+
+test("richText renders overlapping entities cleanly and escapes hostile input", () => {
+  // Crossing bold [0,6) and italic [3,11) split into well-nested spans.
+  const crossed = M.richText("hello world", [
+    { type: "bold", offset: 0, length: 6 },
+    { type: "italic", offset: 3, length: 8 },
+  ], false, "transparent", null, "#112233")
+  assert.strictEqual(crossed, '<span style="white-space: pre-wrap"><b>hel</b><i><b>lo </b></i><i>world</i></span>')
+
+  // A link spanning styled and plain runs wraps every slice with a safe URL.
+  const linked = M.richText("click here", [
+    { type: "textUrl", offset: 0, length: 10, url: "https://example.com/a?x=1&y=2" },
+    { type: "bold", offset: 6, length: 4 },
+  ], false, "transparent", null, "#112233")
+  assert.ok(linked.includes('<a href="https://example.com/a?x=1&amp;y=2" style="color:#112233; text-decoration:none">click </a>'))
+  assert.ok(linked.includes('<a href="https://example.com/a?x=1&amp;y=2" style="color:#112233; text-decoration:none"><b>here</b></a>'))
+
+  // Custom emoji split by an overlapping entity only emits its <img> once.
+  const emojiHtml = M.richText("🔥!", [
+    { type: "customEmoji", offset: 0, length: 2, customEmojiId: "99" },
+    { type: "bold", offset: 1, length: 2 },
+  ], false, "transparent", { "99": "file:///tmp/e.webp" }, "#112233")
+  assert.strictEqual((emojiHtml.match(/<img /g) || []).length, 1)
+
+  // New richText styles and separate mention/email targets.
+  const styled = M.richText("H2O x2 hi Ann mail", [
+    { type: "subscript", offset: 1, length: 1 },
+    { type: "superscript", offset: 5, length: 1 },
+    { type: "marked", offset: 7, length: 2 },
+    { type: "mention", offset: 10, length: 3, username: "alice" },
+    { type: "email", offset: 14, length: 4, email: "a@b.example" },
+  ], false, "#18000000", null, "#112233")
+  assert.ok(styled.includes("<sub>2</sub>"))
+  assert.ok(styled.includes("<sup>2</sup>"))
+  assert.ok(styled.includes('<span style="background-color:#18000000">hi</span>'))
+  assert.ok(styled.includes('href="omagram:mention:alice"'))
+  assert.ok(styled.includes('href="mailto:a@b.example"'))
+
+  // Hostile HTML and disallowed link schemes are escaped / dropped.
+  const hostile = M.richText("<script>alert(1)</script> bad", [
+    { type: "bold", offset: 0, length: 25 },
+    { type: "textUrl", offset: 0, length: 25, url: "javascript:alert(1)" },
+    { type: "textUrl", offset: 26, length: 3, url: "file:///etc/passwd" },
+  ], false, 'red" onclick="x', null, "#112233")
+  assert.ok(!hostile.includes("<script>"))
+  assert.ok(!hostile.includes("javascript:"))
+  assert.ok(!hostile.includes("file:///etc/passwd"))
+  assert.ok(hostile.includes("<b>&lt;script&gt;alert(1)&lt;/script&gt;</b>"))
+
+  // Prefix helper shifts entities cleanly and escapes the prefix too.
+  const prefixed = M.richTextWithPrefix("<Photo>: ", "see it", [
+    { type: "bold", offset: 0, length: 3 },
+  ], false, "transparent", null, "#112233")
+  assert.strictEqual(prefixed, '<span style="white-space: pre-wrap">&lt;Photo&gt;: <b>see</b> it</span>')
+})
+
+test("a rich message's links do what they show, and its menu offers what works", () => {
+  const link = (piece, entity) => M.richText(piece, [Object.assign({ offset: 0, length: piece.length }, entity)], false, "transparent", null, "")
+  assert.ok(link("@Bank", { type: "mention", username: "bank" }).includes('href="omagram:mention:bank"'))
+  assert.ok(link("our bank", { type: "mention", username: "bank" }).includes('href="omagram:mention:bank"'))
+  assert.ok(!link("@bank", { type: "mention", username: "mallory" }).includes("href"))
+  assert.ok(!link("ask @bank now", { type: "mention", username: "mallory" }).includes("href"))
+  for (const email of ["a@b.example?attach=/etc/passwd", "a@b.example&bcc=c@d.example", "a?b=c@d.example"])
+    assert.ok(!link("help@bank.example", { type: "email", email }).includes("href"), email)
+
+  const ids = (kind) => Array.from(M.messageMenu({ id: 1, outgoing: true, content: { kind, text: "x" } },
+                                                 { canEdit: true, canSave: true }, false, { kind: "private" }), (i) => i.id)
+  assert.ok(ids("text").includes("edit") && ids("text").includes("translate"))
+  assert.ok(ids("rich").includes("copy"))
+  assert.ok(!ids("rich").includes("edit") && !ids("rich").includes("translate"))
+})
+
+test("rich message previews and custom emoji collection across nested blocks", () => {
+  assert.strictEqual(M.contentLabel({ kind: "rich", text: "Hello" }), "")
+  assert.strictEqual(M.contentLabel({ kind: "rich", text: "" }), "Message")
+  assert.strictEqual(M.previewOf({ content: { kind: "rich", text: "Heading\nName | Pts" } }), "Heading Name | Pts")
+  assert.strictEqual(M.previewOf({ content: { kind: "rich", text: "" } }), "Message")
+  const blocks = seq([
+    { kind: "paragraph", entities: seq([{ type: "customEmoji", customEmojiId: "101" }]) },
+    { kind: "details", headerEntities: seq([{ type: "customEmoji", customEmojiId: "102" }]),
+      blocks: seq([{ kind: "table", cells: seq([{ entities: seq([{ type: "customEmoji", customEmojiId: "103" }]) }]) }]) },
+    { kind: "list", items: seq([{ blocks: seq([{ kind: "paragraph", entities: seq([{ type: "customEmoji", customEmojiId: "101" }, { type: "customEmoji", customEmojiId: "104" }]) }]) }]) },
+  ])
+  eq(M.richCustomEmojiIds(blocks), ["101", "102", "103", "104"])
 })
 
 for (const f of failures) console.log("FAIL " + f)

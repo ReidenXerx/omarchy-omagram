@@ -80,7 +80,9 @@
   `__italic__`, `~~strikethrough~~`, `||spoiler||`, `` `code` ``, `[text](address)`, or with the keys
   below), links, mentions and hashtags, spoilers, link previews (shown as you type, under or above the text, or left out), polls
   you can vote in, places, contacts, albums, service messages ("Ann joined the group"), and
-  bots' buttons and keyboards. Web links open in your browser; Telegram links open in Omagram.
+  bots' buttons and keyboards. Telegram Rich Messages render headings, tables, code blocks, lists, quotes,
+  collapsible sections and math, with a button to load the rest when Telegram sends a cut version.
+  Web links open in your browser; Telegram links open in Omagram.
   Typing `@` in a group suggests who to mention, and `/` suggests the commands of the chat's bots.
 - **Media** — photos (with a full-size viewer), videos, GIFs, files, round video notes and
   voice messages with a waveform, played at 1×, 1.5× or 2× (`.`, or the chip beside them). Send photos, videos, music and files with `Ctrl+O`, by dropping

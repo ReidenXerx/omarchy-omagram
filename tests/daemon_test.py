@@ -2516,6 +2516,36 @@ class Batch(Harness):
         self.assertEqual((q["chat_id"], q["message_id"], q["reply_markup"]), (42, 9, None))
         self.assertFalse(self.request(self.conn, 71, "poll.stop", chatId=42, messageId=0)["ok"])
 
+    # ---------------------------------------------------------------- rich messages
+
+    def test_full_rich_message_success_and_failure(self):
+        other = self.connect()
+        full = {"@type": "richMessage", "is_full": True, "is_rtl": False,
+                "blocks": [{"@type": "pageBlockParagraph",
+                            "text": {"@type": "richTextPlain", "text": "Full body"}}]}
+        self.send(self.conn, {"id": 72, "cmd": "message.fullRich", "args": {"chatId": 42, "messageId": 9}})
+        self.wait(lambda: "getFullRichMessage" in self.fake.sent_types())
+        q = [q for q in self.fake.sent if q.get("@type") == "getFullRichMessage"][-1]
+        self.td_event(dict(full, **{"@extra": q["@extra"], "@client_id": 1}))
+        self.assertEqual((q["chat_id"], q["message_id"]), (42, 9))
+        for conn in (self.conn, other):   # the window that asked gets it as the others do
+            ev = self.read(conn, lambda v: v.get("event") == "messageContent")
+            self.assertEqual((ev["chatId"], ev["messageId"]), (42, 9))
+            self.assertEqual((ev["content"]["kind"], ev["content"]["isFull"], ev["content"]["text"]), ("rich", True, "Full body"))
+        r = self.read(self.conn, lambda v: v.get("id") == 72)
+        self.assertEqual((r["ok"], r["result"]), (True, {}), "the content is not sent twice")
+
+        _, err = self.call(73, "message.fullRich", "getFullRichMessage",
+                           {"@type": "error", "code": 404, "message": "MESSAGE_NOT_FOUND"}, chatId=42, messageId=9)
+        self.assertEqual((err["ok"], err["error"], err["code"]), (False, "MESSAGE_NOT_FOUND", 404))
+
+        _, wrong = self.call(74, "message.fullRich", "getFullRichMessage", {"@type": "ok"}, chatId=42, messageId=9)
+        self.assertFalse(wrong["ok"])
+        self.assertIn("full message", wrong["error"])
+
+        for rid, bad in enumerate(({"chatId": 42, "messageId": 0}, {"chatId": "x", "messageId": 9}, {"chatId": 42}), start=75):
+            self.assertFalse(self.request(self.conn, rid, "message.fullRich", **bad)["ok"], bad)
+
     # ---------------------------------------------------------------- inline bots
 
     def inline_photo(self, rid="p1"):

@@ -437,6 +437,7 @@ function hexOf(color) {
 function contentLabel(content) {
   if (!isObject(content)) return ""
   if (content.kind === "text" || content.kind === "emoji") return ""
+  if (content.kind === "rich") return String(content.text || "").trim() ? "" : "Message"
   if (content.kind === "sticker") return ((content.emoji || "") + " Sticker").trim()
   if (content.kind === "file" && content.fileName) return content.fileName
   return KIND_LABELS[content.kind] || "Message"
@@ -649,10 +650,21 @@ function linkFor(entity, piece) {
   switch (entity.type) {
   case "url": return safeUrl(piece)
   case "textUrl": return safeUrl(entity.url)
-  case "email": return /^[^\s@]+@[^\s@]+$/.test(piece) ? "mailto:" + piece : ""
-  case "mention": return "omagram:mention:" + encodeURIComponent(piece.replace(/^@/, ""))
+  case "email": {
+    var addr = typeof entity.email === "string" && entity.email ? entity.email : piece
+    return /^[^\s@?&]+@[^\s@?&]+$/.test(addr) ? "mailto:" + addr : ""   // ? and & would add fields to the mail
+  }
+  case "mention": {
+    var user = (typeof entity.username === "string" && entity.username ? entity.username : piece).replace(/^@/, "")
+    // A link that shows one @name must not open another.
+    var shown = /@([A-Za-z0-9_]+)/.exec(piece)
+    return shown && shown[1].toLowerCase() !== user.toLowerCase() ? "" : "omagram:mention:" + encodeURIComponent(user)
+  }
   case "mentionName": return typeof entity.userId === "number" && entity.userId > 0 ? "omagram:user:" + entity.userId : ""
-  case "hashtag": case "cashtag": return "omagram:search:" + encodeURIComponent(piece)
+  case "hashtag": case "cashtag": {
+    var tag = typeof entity.value === "string" && entity.value ? entity.value : piece
+    return "omagram:search:" + encodeURIComponent(tag)
+  }
   case "botCommand": return "omagram:command:" + encodeURIComponent(piece)
   }
   return ""
@@ -683,12 +695,64 @@ function customEmojiIds(entities) {
   return out
 }
 
+// Custom emoji ids anywhere inside a rich message's block tree.
+function richCustomEmojiIds(blocks) {
+  var out = []
+  function collect(entities) {
+    var ids = customEmojiIds(entities)
+    for (var i = 0; i < ids.length && out.length < 50; i++) {
+      if (out.indexOf(ids[i]) < 0) out.push(ids[i])
+    }
+  }
+  function walk(list, depth) {
+    if (depth > 16 || out.length >= 50) return
+    var arr = toList(list)
+    for (var i = 0; i < arr.length && out.length < 50; i++) {
+      var b = arr[i]
+      if (!isObject(b)) continue
+      collect(b.entities)
+      collect(b.creditEntities)
+      collect(b.headerEntities)
+      collect(b.captionEntities)
+      var subBlocks = toList(b.blocks)
+      if (subBlocks.length) walk(subBlocks, depth + 1)
+      var items = toList(b.items)
+      for (var j = 0; j < items.length && out.length < 50; j++) {
+        if (isObject(items[j])) walk(items[j].blocks, depth + 1)
+      }
+      var cells = toList(b.cells)
+      for (var k = 0; k < cells.length && out.length < 50; k++) {
+        if (isObject(cells[k])) collect(cells[k].entities)
+      }
+    }
+  }
+  walk(blocks, 0)
+  return out
+}
+
+function richTextWithPrefix(prefix, text, entities, revealed, codeBackground, emojiImages, linkColor) {
+  var p = String(prefix || "")
+  var s = String(text || "")
+  if (!p) return richText(s, entities, revealed, codeBackground, emojiImages, linkColor)
+  if (!s) return richText(p, [], revealed, codeBackground, emojiImages, linkColor)
+  var shift = p.length
+  var shifted = toList(entities).map(function (e) {
+    if (!isObject(e)) return e
+    var copy = {}
+    for (var k in e) copy[k] = e[k]
+    if (typeof copy.offset === "number") copy.offset += shift
+    return copy
+  })
+  return richText(p + s, shifted, revealed, codeBackground, emojiImages, linkColor)
+}
+
 function richText(text, entities, revealed, codeBackground, emojiImages, linkColor) {
   var s = String(text || "")
   // Rich Text takes a link's colour from the palette (Qt's blue), not from Text.linkColor, so it is written on the link.
   var linkStyle = /^#[0-9a-fA-F]{6}$/.test(String(linkColor || "")) ? ' style="color:' + linkColor + '; text-decoration:none"' : ""
   var list = toList(entities).filter(function (e) {
     return isObject(e) && typeof e.type === "string" && typeof e.offset === "number" && typeof e.length === "number"
+        && Math.floor(e.offset) === e.offset && Math.floor(e.length) === e.length
         && e.offset >= 0 && e.length > 0 && e.offset + e.length <= s.length
   })
   var cuts = [0, s.length]
@@ -709,14 +773,18 @@ function richText(text, entities, revealed, codeBackground, emojiImages, linkCol
     var custom = on.filter(function (e) { return e.type === "customEmoji" })[0]
     var image = custom && isObject(emojiImages) ? String(emojiImages[custom.customEmojiId] || "") : ""
     var html = image.indexOf("file:///") === 0
-      ? '<img src="' + escapeHtml(image) + '" width="' + EMOJI_PX + '" height="' + EMOJI_PX + '">'
+      ? (start === custom.offset ? '<img src="' + escapeHtml(image) + '" width="' + EMOJI_PX + '" height="' + EMOJI_PX + '">' : "")
       : escapeHtml(piece)
+    if (types.indexOf("marked") >= 0)
+      html = '<span style="background-color:' + escapeHtml(codeBackground || "transparent") + '">' + html + "</span>"
     if (types.indexOf("code") >= 0 || types.indexOf("pre") >= 0 || types.indexOf("preCode") >= 0)
       html = '<code style="background-color:' + escapeHtml(codeBackground || "transparent") + '">' + html + "</code>"
     if (types.indexOf("bold") >= 0) html = "<b>" + html + "</b>"
     if (types.indexOf("italic") >= 0 || types.indexOf("blockQuote") >= 0) html = "<i>" + html + "</i>"
     if (types.indexOf("underline") >= 0) html = "<u>" + html + "</u>"
     if (types.indexOf("strikethrough") >= 0) html = "<s>" + html + "</s>"
+    if (types.indexOf("subscript") >= 0) html = "<sub>" + html + "</sub>"
+    if (types.indexOf("superscript") >= 0) html = "<sup>" + html + "</sup>"
     for (var k = 0; k < on.length; k++) {
       var whole = s.slice(on[k].offset, on[k].offset + on[k].length)
       var href = linkFor(on[k], whole)
@@ -878,11 +946,12 @@ function messageMenu(message, properties, translated, chat) {
   if (message.canSeeReactions && toList(message.reactions).length) out.push({ id: "reactions", label: "Who reacted" })
   if (p && p.canGetViewers) out.push({ id: "viewers", label: "Who has seen it" })
   if (c.text && (!p || p.canSave !== false)) out.push({ id: "copy", label: "Copy text" })
-  // Telegram translates on its servers, which never see a secret chat's messages.
-  if (c.text && !(isObject(chat) && chat.kind === "secret"))
+  // Telegram translates on its servers, which never see a secret chat's messages. A rich message
+  // is translated by another method, which keeps its blocks: not done here yet.
+  if (c.text && c.kind !== "rich" && !(isObject(chat) && chat.kind === "secret"))
     out.push(translated ? { id: "untranslate", label: "Hide the translation" } : { id: "translate", label: "Translate" })
   if (p && p.canGetLink) out.push({ id: "link", label: "Copy link" })
-  if (p && p.canEdit) out.push({ id: "edit", label: c.kind === "text" ? "Edit" : "Edit caption" })
+  if (p && p.canEdit && c.kind !== "rich") out.push({ id: "edit", label: c.kind === "text" ? "Edit" : "Edit caption" })
   if (p && p.canForward) out.push({ id: "forward", label: "Forward" })
   if (p && p.canPin) out.push(message.pinned ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" })
   if (c.kind === "sticker" && isObject(c.media) && isObject(c.media.file)) {
