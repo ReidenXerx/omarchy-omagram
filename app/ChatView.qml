@@ -55,6 +55,9 @@ FocusScope {
   // What the messages need from here: which spoilers you opened, poll answers being chosen,
   // messages selected, and a question waiting in the bar (joining a group, starting a bot).
   property var revealed: ({})
+  property var richDetails: ({})
+  property var richLoading: ({})
+  property var richErrors: ({})
   property var pollChoices: ({})
   property var selection: ({})
   readonly property bool selecting: Object.keys(root.selection).length > 0
@@ -176,6 +179,9 @@ FocusScope {
     autoDeleteMenu.close()
     draftTimer.stop()
     root.revealed = ({})
+    root.richDetails = ({})
+    root.richLoading = ({})
+    root.richErrors = ({})
     root.pollChoices = ({})
     root.selection = ({})
     root.prompt = null
@@ -750,6 +756,39 @@ FocusScope {
   }
 
   function clearSelection() { root.selection = ({}) }
+
+  function toggleRichDetail(key, initialOpen) {
+    var next = root.copyOf(root.richDetails)
+    var current = next[key] !== undefined ? !!next[key] : !!initialOpen
+    next[key] = !current
+    root.richDetails = next
+  }
+
+  function loadFullRich(message) {
+    if (!message || !message.id || root.richLoading[message.id]) return
+    var chatId = message.chatId, messageId = message.id
+    var loading = root.copyOf(root.richLoading)
+    loading[messageId] = true
+    root.richLoading = loading
+    if (root.richErrors[messageId]) {
+      var cleared = root.copyOf(root.richErrors)
+      delete cleared[messageId]
+      root.richErrors = cleared
+    }
+    client.request("message.fullRich", { chatId: chatId, messageId: messageId }, function (answer) {
+      var done = root.copyOf(root.richLoading)
+      delete done[messageId]
+      root.richLoading = done
+      // The full content comes to every window as a messageContent event.
+      if (!answer.ok && root.chat && root.chat.id === chatId) {
+        var reason = answer.error || "Could not load the full message"
+        var errs = root.copyOf(root.richErrors)
+        errs[messageId] = reason
+        root.richErrors = errs
+        root.flash(reason)
+      }
+    })
+  }
 
   readonly property bool promptKeysOn: !!root.prompt && !app.settingsOpen && !root.modalOpen && !root.blocked
   Shortcut { sequences: Keymap.keysFor(app.shortcuts, "prompt.accept"); enabled: root.promptKeysOn; onActivated: root.runPrompt(true) }

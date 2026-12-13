@@ -40,6 +40,7 @@ Item {
   readonly property bool revealed: !!row.view.revealed[row.message.id]
   readonly property string receipt: Model.receipt(row.message, row.view.chat)
   readonly property bool cardKind: row.content.kind === "poll" || row.content.kind === "location" || row.content.kind === "contact"
+  readonly property bool richKind: row.content.kind === "rich"
   // An album's caption is usually on one of its messages, not always the first.
   readonly property var textSource: {
     if (row.album.length > 1) {
@@ -107,6 +108,7 @@ Item {
     x: row.message.outgoing ? row.width - width - Style.space(18) : Style.space(18)
     // Only what is shown counts: a hidden header or card still has an implicit width.
     width: Math.min(maxWidth, Math.max(body.visible ? body.implicitWidth : 0, meta.implicitWidth,
+                                       row.richKind ? bubble.inner : 0,
                                        mediaView.visible ? mediaView.implicitWidth : 0,
                                        albumFlow.visible ? albumFlow.wantedWidth : 0,
                                        name.visible ? name.implicitWidth : 0,
@@ -229,7 +231,7 @@ Item {
 
       Text {
         id: kindLabel
-        visible: row.label !== "" && !row.content.media && !row.cardKind
+        visible: row.label !== "" && !row.content.media && !row.cardKind && !row.richKind
         text: row.label
         textFormat: Text.PlainText
         color: row.app.muted
@@ -249,7 +251,7 @@ Item {
         id: body
         readonly property string source: row.textSource.content.text || ""
         readonly property var emojiIds: Model.customEmojiIds(row.textSource.content.entities)
-        visible: source !== "" && !row.cardKind
+        visible: source !== "" && !row.cardKind && !row.richKind
         width: Math.min(implicitWidth, bubble.inner)
         text: visible ? Model.richText(source, row.textSource.content.entities, row.revealed, row.codeBackground,
                                        body.emojiIds.length ? row.app.customEmojiImages(body.emojiIds) : null, row.linkHex) : ""
@@ -264,6 +266,44 @@ Item {
         onLinkActivated: function (link) { row.view.openLink(link, row.message) }
 
         HoverHandler { cursorShape: body.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
+      }
+
+      Loader {
+        id: richLoader
+        active: row.richKind
+        visible: row.richKind
+        // As wide as a bubble gets, never from its own content: a width that depends on the
+        // layout it sets goes round in circles.
+        width: bubble.inner
+        function fit() {
+          if (!richLoader.item) return
+          richLoader.item.settle()
+          column.forceLayout()
+        }
+        onLoaded: richLoader.fit()
+        onWidthChanged: richLoader.fit()
+        // Again once the whole row is there, before the list measures it.
+        Component.onCompleted: richLoader.fit()
+
+        sourceComponent: RichBlocks {
+          id: richBlocks
+          readonly property var emojiIds: Model.richCustomEmojiIds(row.content.blocks)
+          app: row.app
+          view: row.view
+          message: row.message
+          blocks: row.richKind && row.content.blocks ? row.content.blocks : []
+          maxWidth: bubble.inner
+          revealed: row.revealed
+          codeBackground: row.codeBackground
+          linkHex: row.linkHex
+          emojiImages: emojiIds.length ? row.app.customEmojiImages(emojiIds) : null
+          isFull: row.content.isFull !== false
+          isRtl: row.content.isRtl === true
+          keyPrefix: String(row.message.id)
+          onEmojiIdsChanged: if (emojiIds.length) row.app.requestCustomEmoji(emojiIds)
+          onBlocksChanged: richLoader.fit()
+          Component.onCompleted: if (emojiIds.length) row.app.requestCustomEmoji(emojiIds)
+        }
       }
 
       // ---------------------------------------------- a translation, under the original

@@ -42,6 +42,65 @@ STORY_CHATS_MAX = 500
 STORIES_PER_CHAT_MAX = 100
 STORY_ID_MAX = 2 ** 31 - 1
 STORY_LISTS = {"storyListMain": "main", "storyListArchive": "archive"}
+RICH_TEXT_MAX = 32768        # what Telegram allows in one rich message
+RICH_DEPTH_MAX = 16          # blocks inside blocks
+RICH_TEXT_DEPTH_MAX = 64     # formatting inside formatting: 16 styles, each around a list of texts, and some room
+RICH_ENTITIES_MAX = 4000     # in one message, as the next two
+RICH_LINKS_MAX = 256 * 1024  # bytes of link targets, which are not text but travel with it
+RICH_BLOCKS_MAX = 2000
+RICH_TABLE_COLS_MAX = 50
+RICH_TABLE_ROWS_MAX = 500
+RICH_CELLS_MAX = 1000   # in one message: every cell drawn costs the window some 90 KB
+RICH_LANG_MAX = 64
+RICH_LABEL_MAX = 32
+RICH_ARTICLES_MAX = 20
+RICH_TEXT_STYLES = {
+    "richTextBold": "bold",
+    "richTextItalic": "italic",
+    "richTextUnderline": "underline",
+    "richTextStrikethrough": "strikethrough",
+    "richTextSpoiler": "spoiler",
+    "richTextFixed": "code",
+    "richTextSubscript": "subscript",
+    "richTextSuperscript": "superscript",
+    "richTextMarked": "marked",
+}
+RICH_HEADINGS = {
+    "pageBlockTitle": ("title", 1, "title"),
+    "pageBlockSubtitle": ("subtitle", 2, "subtitle"),
+    "pageBlockHeader": ("header", 2, "header"),
+    "pageBlockSubheader": ("subheader", 3, "subheader"),
+    "pageBlockKicker": ("kicker", 6, "kicker"),
+}
+RICH_PLACEHOLDERS = {
+    "pageBlockAnimation": "Animation",
+    "pageBlockAudio": "Audio",
+    "pageBlockDocument": "File",
+    "pageBlockPhoto": "Photo",
+    "pageBlockVideo": "Video",
+    "pageBlockVoiceNote": "Voice message",
+    "pageBlockEmbedded": "Embedded page",
+    "pageBlockEmbeddedPost": "Embedded post",
+    "pageBlockCollage": "Collage",
+    "pageBlockSlideshow": "Slideshow",
+    "pageBlockMap": "Map",
+    "pageBlockCover": "Cover",
+    "pageBlockChatLink": "Chat",
+    "pageBlockRelatedArticles": "Related articles",
+    "pageBlockButtonRow": "Buttons",
+    "pageBlockAuthorDate": "Author",
+    "pageBlockUnsupported": "Unsupported block",
+}
+TABLE_HALIGN = {
+    "pageBlockHorizontalAlignmentLeft": "left",
+    "pageBlockHorizontalAlignmentCenter": "center",
+    "pageBlockHorizontalAlignmentRight": "right",
+}
+TABLE_VALIGN = {
+    "pageBlockVerticalAlignmentTop": "top",
+    "pageBlockVerticalAlignmentMiddle": "middle",
+    "pageBlockVerticalAlignmentBottom": "bottom",
+}
 
 ENTITY_TYPES = {
     "textEntityTypeBold": "bold",
@@ -88,7 +147,7 @@ PREVIEW_LABELS = {
     "photo": "Photo", "sticker": "Sticker", "gif": "GIF", "voice": "Voice message",
     "videoNote": "Video message", "video": "Video", "file": "File", "audio": "Audio",
     "contact": "Contact", "location": "Location", "poll": "Poll", "service": "Service message",
-    "unsupported": "Message",
+    "rich": "Message", "unsupported": "Message",
 }
 
 WAITING_STATES = {
@@ -167,6 +226,540 @@ def formatted(value):
     return text, entities
 
 
+class _RichBudget:
+    """What one rich message may still use of blocks, table cells, text, entities and link targets."""
+
+    def __init__(self):
+        self.blocks = 0
+        self.cells = 0
+        self.text = 0
+        self.entities = 0
+        self.links = 0
+        self.truncated = False
+
+    def take_block(self):
+        if self.blocks >= RICH_BLOCKS_MAX:
+            self.truncated = True
+            return False
+        self.blocks += 1
+        return True
+
+    def take_cell(self):
+        if self.cells >= RICH_CELLS_MAX:
+            self.truncated = True
+            return False
+        self.cells += 1
+        return True
+
+    def take_text(self, value):
+        if not isinstance(value, str) or not value:
+            return ""
+        left = RICH_TEXT_MAX - self.text
+        if left <= 0:
+            self.truncated = True
+            return ""
+        if len(value) > left:
+            self.truncated = True
+            value = value[:left]
+        self.text += len(value)
+        return value
+
+    def take_entity(self, extra=None):
+        """Whether one more entity fits. Past the limit the text stays, without its formatting."""
+        size = sum(len(v.encode("utf-8", "replace")) for v in (extra or {}).values() if isinstance(v, str))
+        if self.entities >= RICH_ENTITIES_MAX or self.links + size > RICH_LINKS_MAX:
+            return False
+        self.entities += 1
+        self.links += size
+        return True
+
+
+def _walk_rich_text(value, parts, entities, cursor, budget, depth):
+    if depth >= RICH_TEXT_DEPTH_MAX:
+        if isinstance(value, dict) and value.get("@type"):
+            budget.truncated = True
+        return
+    node = _obj(value)
+    kind = node.get("@type")
+    if not isinstance(kind, str):
+        return
+
+    def emit(raw):
+        piece = budget.take_text(raw)
+        if piece:
+            parts.append(piece)
+            cursor[0] += utf16_length(piece)
+
+    def wrap(child, entity_type, extra=None, fallback=""):
+        start = cursor[0]
+        slot = len(entities) if entity_type and len(entities) < ENTITIES_MAX and budget.take_entity(extra) else -1
+        if slot >= 0:
+            entities.append(None)
+        _walk_rich_text(child, parts, entities, cursor, budget, depth + 1)
+        if cursor[0] == start and fallback:
+            emit(fallback)
+        length = cursor[0] - start
+        if slot >= 0:
+            if length > 0:
+                item = {"type": entity_type, "offset": start, "length": length}
+                if extra:
+                    item.update(extra)
+                entities[slot] = item
+            else:
+                entities.pop(slot)
+
+    if kind == "richTextPlain":
+        emit(node.get("text"))
+    elif kind == "richTexts":
+        raw = node.get("texts")
+        if isinstance(raw, list):
+            for child in raw[:RICH_BLOCKS_MAX]:
+                if budget.truncated:
+                    break
+                _walk_rich_text(child, parts, entities, cursor, budget, depth + 1)
+            if len(raw) > RICH_BLOCKS_MAX:
+                budget.truncated = True
+    elif kind in RICH_TEXT_STYLES:
+        wrap(node.get("text"), RICH_TEXT_STYLES[kind])
+    elif kind == "richTextUrl":
+        url = _str(node.get("url"), URL_MAX)
+        wrap(node.get("text"), "textUrl" if url else "", {"url": url} if url else None, fallback=url)
+    elif kind in ("richTextReferenceLink", "richTextAnchorLink"):
+        url = _str(node.get("url"), URL_MAX)
+        wrap(node.get("text"), "textUrl" if url else "", {"url": url} if url else None)
+    elif kind == "richTextEmailAddress":
+        email = _str(node.get("email_address"), URL_MAX)
+        wrap(node.get("text"), "email", {"email": email} if email else None, fallback=email)
+    elif kind == "richTextPhoneNumber":
+        phone = _str(node.get("phone_number"), 64)
+        wrap(node.get("text"), "phone", fallback=phone)
+    elif kind == "richTextMention":
+        user = _str(node.get("username"), NAME_MAX)
+        wrap(node.get("text"), "mention", {"username": user} if user else None, fallback=f"@{user}" if user else "")
+    elif kind == "richTextMentionName":
+        uid = _int(node.get("user_id"))
+        wrap(node.get("text"), "mentionName" if uid > 0 else "", {"userId": uid} if uid > 0 else None)
+    elif kind == "richTextHashtag":
+        tag = _str(node.get("hashtag"), NAME_MAX)
+        wrap(node.get("text"), "hashtag", {"value": tag} if tag else None, fallback=tag)
+    elif kind == "richTextCashtag":
+        tag = _str(node.get("cashtag"), NAME_MAX)
+        wrap(node.get("text"), "cashtag", {"value": tag} if tag else None, fallback=tag)
+    elif kind == "richTextBotCommand":
+        cmd = _str(node.get("bot_command"), NAME_MAX)
+        # Clicking a command sends it as the user, so it is a link only when it is exactly what is shown.
+        first, slot = len(parts), len(entities)
+        wrap(node.get("text"), "botCommand", fallback=cmd)
+        shown = "".join(parts[first:])
+        if len(entities) > slot and entities[slot]["type"] == "botCommand" and not (shown == cmd and shown.startswith("/")):
+            entities.pop(slot)
+    elif kind in ("richTextDateTime", "richTextReference"):
+        _walk_rich_text(node.get("text"), parts, entities, cursor, budget, depth + 1)
+    elif kind == "richTextBankCardNumber":
+        start = cursor[0]
+        _walk_rich_text(node.get("text"), parts, entities, cursor, budget, depth + 1)
+        if cursor[0] == start:
+            emit(_str(node.get("bank_card_number"), 64))
+    elif kind == "richTextDiff":
+        before = cursor[0]
+        wrap(node.get("old_text"), "strikethrough")
+        had_old = cursor[0] > before
+        new_parts, new_entities, new_cur = [], [], [0]
+        _walk_rich_text(node.get("text"), new_parts, new_entities, new_cur, budget, depth + 1)
+        if new_cur[0] > 0:
+            if had_old:
+                emit(" ")
+            shift = cursor[0]
+            parts.extend(new_parts)
+            cursor[0] += new_cur[0]
+            for entity in new_entities:
+                if len(entities) < ENTITIES_MAX:
+                    entities.append(dict(entity, offset=entity["offset"] + shift))
+    elif kind == "richTextButton":
+        btn = _obj(node.get("button"))
+        btn_type = _obj(btn.get("type"))
+        url = (_str(btn_type.get("url"), URL_MAX)
+               if btn_type.get("@type") in ("inlineKeyboardButtonTypeUrl", "inlineKeyboardButtonTypeLoginUrl") else "")
+        wrap(btn.get("text"), "textUrl" if url else "", {"url": url} if url else None)
+    elif kind == "richTextCustomEmoji":
+        start = cursor[0]
+        emit(_str(node.get("alternative_text"), 32))
+        eid = _int(node.get("custom_emoji_id"))
+        if cursor[0] > start and eid and len(entities) < ENTITIES_MAX and budget.take_entity():
+            entities.append({"type": "customEmoji", "offset": start, "length": cursor[0] - start, "customEmojiId": str(eid)})
+    elif kind == "richTextMathematicalExpression":
+        start = cursor[0]
+        emit(node.get("expression"))
+        if cursor[0] > start and len(entities) < ENTITIES_MAX and budget.take_entity():
+            entities.append({"type": "code", "offset": start, "length": cursor[0] - start})
+
+
+def rich_text(value, budget=None):
+    """(text, entities) from a TDLib RichText tree, in the UTF-16 shape formatted() returns."""
+    parts, entities, cursor = [], [], [0]
+    _walk_rich_text(value, parts, entities, cursor, budget if budget is not None else _RichBudget(), 0)
+    return "".join(parts), entities
+
+
+def _rich_caption(value, budget):
+    cap = _obj(value)
+    text, entities = rich_text(cap.get("text"), budget)
+    credit, c_entities = rich_text(cap.get("credit"), budget)
+    if not credit:
+        return text, entities
+    if not text:
+        return credit, c_entities
+    sep = budget.take_text(" — ")
+    shift = utf16_length(text) + utf16_length(sep)
+    for entity in c_entities:
+        if len(entities) < ENTITIES_MAX:
+            entities.append(dict(entity, offset=entity["offset"] + shift))
+    return text + sep + credit, entities
+
+
+def _alpha_marker(n):
+    if n <= 0 or n > 10000:
+        return str(max(1, n))
+    out = []
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out.append(chr(ord("a") + rem))
+    return "".join(reversed(out))
+
+
+def _roman_marker(n):
+    if n <= 0 or n > 3999:
+        return str(max(1, n))
+    table = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+             (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+    out = []
+    for val, sym in table:
+        while n >= val:
+            out.append(sym)
+            n -= val
+    return "".join(out)
+
+
+def _list_label(item, index):
+    label = _str(item.get("label"), RICH_LABEL_MAX)
+    if label:
+        return label
+    kind = _str(item.get("type"), 8)
+    val = _int(item.get("value"), 0)
+    n = val if val > 0 else index + 1
+    if kind == "1":
+        return f"{n}."
+    if kind == "a":
+        return f"{_alpha_marker(n)}."
+    if kind == "A":
+        return f"{_alpha_marker(n).upper()}."
+    if kind == "i":
+        return f"{_roman_marker(n)}."
+    if kind == "I":
+        return f"{_roman_marker(n).upper()}."
+    return "•"
+
+
+def _rich_table(b, budget):
+    caption, cap_entities = rich_text(b.get("caption"), budget)
+    raw_rows = b.get("cells")
+    if not isinstance(raw_rows, list):
+        raw_rows = []
+    row_count = min(len(raw_rows), RICH_TABLE_ROWS_MAX)
+    col_count = 0
+    too_big = len(raw_rows) > RICH_TABLE_ROWS_MAX
+    # A span wider than any table can be means "all of it": the widest row says how much that is.
+    spans = [[_int(_obj(c).get("colspan"), 1) for c in row[:RICH_TABLE_COLS_MAX]]
+             for row in raw_rows[:RICH_TABLE_ROWS_MAX] if isinstance(row, list)]
+    widest = max((sum(n if 0 < n <= RICH_TABLE_COLS_MAX else 1 for n in row) for row in spans), default=1)
+    occupied = set()
+    placed = []
+    for r, raw_row in enumerate(raw_rows[:RICH_TABLE_ROWS_MAX]):
+        if budget.truncated:
+            row_count = r
+            break
+        if not isinstance(raw_row, list):
+            continue
+        too_big = too_big or len(raw_row) > RICH_TABLE_COLS_MAX
+        col = 0
+        for i, raw_cell in enumerate(raw_row[:RICH_TABLE_COLS_MAX]):
+            if budget.truncated:
+                break
+            while (r, col) in occupied and col < RICH_TABLE_COLS_MAX:
+                col += 1
+            if col >= RICH_TABLE_COLS_MAX:
+                too_big = True
+                break
+            if not budget.take_cell():
+                break
+            # A column is there when some cell starts in it; a span past the last one covers nothing.
+            col_count = max(col_count, col + 1)
+            cell = _obj(raw_cell)
+            hidden = cell.get("text") is None
+            text, entities = ("", []) if hidden else rich_text(cell.get("text"), budget)
+            # The rest of the row needs its columns too.
+            last = RICH_TABLE_COLS_MAX - (min(len(raw_row), RICH_TABLE_COLS_MAX) - i - 1)
+            max_span = 1
+            while col + max_span < last and (r, col + max_span) not in occupied:
+                max_span += 1
+            colspan = max(1, min(_int(cell.get("colspan"), 1), widest, max_span))
+            rowspan = max(1, min(_int(cell.get("rowspan"), 1), max(1, row_count - r)))
+            for rr in range(r, r + rowspan):
+                for cc in range(col, col + colspan):
+                    occupied.add((rr, cc))
+            placed.append({
+                "row": r,
+                "col": col,
+                "colspan": colspan,
+                "rowspan": rowspan,
+                "text": text,
+                "entities": entities,
+                "header": cell.get("is_header") is True,
+                "align": TABLE_HALIGN.get(_obj(cell.get("align")).get("@type"), "left"),
+                "valign": TABLE_VALIGN.get(_obj(cell.get("valign")).get("@type"), "middle"),
+                "hidden": hidden,
+            })
+            col += colspan
+    if too_big:
+        budget.truncated = True
+    return {
+        "kind": "table",
+        "caption": caption,
+        "captionEntities": cap_entities,
+        "bordered": b.get("is_bordered") is True,
+        "striped": b.get("is_striped") is True,
+        "compact": b.get("is_compact") is True,
+        "cols": col_count,
+        "rowCount": row_count,
+        "cells": [dict(c, colspan=min(c["colspan"], col_count - c["col"]), rowspan=min(c["rowspan"], row_count - c["row"]))
+                  for c in placed],
+    }
+
+
+def _rich_placeholder(kind, b, budget):
+    label = RICH_PLACEHOLDERS.get(kind, "Unsupported block")
+    text, entities = _rich_caption(b.get("caption"), budget)
+    if not text:
+        if kind == "pageBlockAuthorDate":
+            text, entities = rich_text(b.get("author"), budget)
+        elif kind == "pageBlockRelatedArticles":
+            text, entities = rich_text(b.get("header"), budget)
+            if not text:
+                titles = [_str(_obj(a).get("title"), TITLE_MAX) for a in _list(b.get("articles"), RICH_ARTICLES_MAX)]
+                if len(_list(b.get("articles"), RICH_ARTICLES_MAX + 1)) > RICH_ARTICLES_MAX:
+                    titles.append("…")
+                text = budget.take_text(" · ".join(t for t in titles if t))
+        elif kind == "pageBlockButtonRow":
+            names = []
+            for raw_btn in _list(b.get("buttons"), MARKUP_COLUMNS_MAX * 2):
+                bt, _ = rich_text(_obj(raw_btn).get("text"), budget)
+                if bt:
+                    names.append(bt)
+            text = " · ".join(names)
+        elif kind == "pageBlockDocument":
+            text = budget.take_text(_str(_obj(b.get("document")).get("file_name"), TITLE_MAX))
+        elif kind == "pageBlockAudio":
+            audio = _obj(b.get("audio"))
+            parts = [p for p in (_str(audio.get("performer"), TITLE_MAX), _str(audio.get("title"), TITLE_MAX)) if p]
+            text = budget.take_text(" — ".join(parts) or _str(audio.get("file_name"), TITLE_MAX))
+        elif kind == "pageBlockPhoto":
+            text = budget.take_text(_str(b.get("url"), URL_MAX))
+        elif kind == "pageBlockEmbedded":
+            text = budget.take_text(_str(b.get("url"), URL_MAX))
+        elif kind == "pageBlockChatLink":
+            title = _str(b.get("title"), TITLE_MAX)
+            user = _str(b.get("username"), NAME_MAX)
+            text = budget.take_text(title or (f"@{user}" if user else ""))
+    return {"kind": "placeholder", "label": label, "text": text, "entities": entities}
+
+
+def _rich_group(kind, b, budget, depth):
+    """A block that is shown as its name over the blocks it holds."""
+    if kind == "pageBlockEmbeddedPost":
+        parts = [p for p in (_str(b.get("author"), NAME_MAX), _str(b.get("url"), URL_MAX)) if p]
+        head = {"kind": "placeholder", "label": RICH_PLACEHOLDERS[kind], "text": budget.take_text(" — ".join(parts)), "entities": []}
+        blocks = _rich_blocks(b.get("blocks"), budget, depth + 1)
+        text, entities = _rich_caption(b.get("caption"), budget)
+        if text:
+            blocks.append({"kind": "muted", "text": text, "entities": entities})
+    else:
+        head = _rich_placeholder(kind, b, budget)
+        blocks = _rich_blocks(b.get("blocks"), budget, depth + 1)
+    return {"kind": "quote", "blocks": [head] + blocks, "credit": "", "creditEntities": []} if blocks else head
+
+
+def _rich_block(b, budget, depth):
+    if not budget.take_block():
+        return None
+    kind = b.get("@type")
+    if not isinstance(kind, str) or not kind or kind == "pageBlockAnchor":
+        return None
+    if kind in RICH_HEADINGS:
+        role, level, field = RICH_HEADINGS[kind]
+        text, entities = rich_text(b.get(field), budget)
+        return {"kind": "heading", "role": role, "level": level, "text": text, "entities": entities}
+    if kind == "pageBlockSectionHeading":
+        text, entities = rich_text(b.get("text"), budget)
+        size = max(1, min(6, _int(b.get("size"), 1)))
+        return {"kind": "heading", "role": "section", "level": size, "text": text, "entities": entities}
+    if kind == "pageBlockParagraph":
+        text, entities = rich_text(b.get("text"), budget)
+        return {"kind": "paragraph", "text": text, "entities": entities}
+    if kind == "pageBlockPreformatted":
+        text, entities = rich_text(b.get("text"), budget)
+        return {"kind": "pre", "text": text, "entities": entities, "language": _str(b.get("language"), RICH_LANG_MAX)}
+    if kind == "pageBlockFooter":
+        text, entities = rich_text(b.get("footer"), budget)
+        return {"kind": "footer", "text": text, "entities": entities}
+    if kind == "pageBlockThinking":
+        text, entities = rich_text(b.get("text"), budget)
+        return {"kind": "thinking", "text": text, "entities": entities}
+    if kind == "pageBlockDivider":
+        return {"kind": "divider"}
+    if kind == "pageBlockMathematicalExpression":
+        return {"kind": "math", "text": budget.take_text(b.get("expression"))}
+    if kind == "pageBlockList":
+        items = []
+        raw_items = b.get("items")
+        if isinstance(raw_items, list):
+            for idx, raw_item in enumerate(raw_items):
+                if budget.truncated:
+                    break
+                item = _obj(raw_item)
+                if not item:
+                    continue
+                if not budget.take_block():
+                    break
+                has_cb = item.get("has_checkbox") is True
+                checked = (item.get("is_checked") is True) if has_cb else None
+                label = _str(item.get("label"), RICH_LABEL_MAX) if has_cb else _list_label(item, idx)
+                items.append({"label": label, "checked": checked,
+                              "blocks": _rich_blocks(item.get("blocks"), budget, depth + 1)})
+        return {"kind": "list", "items": items}
+    if kind == "pageBlockBlockQuote":
+        blocks = _rich_blocks(b.get("blocks"), budget, depth + 1)
+        credit, c_entities = rich_text(b.get("credit"), budget)
+        return {"kind": "quote", "blocks": blocks, "credit": credit, "creditEntities": c_entities}
+    if kind == "pageBlockExpandableBlockQuote":
+        text, entities = rich_text(b.get("text"), budget)
+        credit, c_entities = rich_text(b.get("credit"), budget)
+        return {"kind": "expandableQuote", "text": text, "entities": entities, "credit": credit, "creditEntities": c_entities}
+    if kind == "pageBlockPullQuote":
+        text, entities = rich_text(b.get("text"), budget)
+        credit, c_entities = rich_text(b.get("credit"), budget)
+        return {"kind": "pullQuote", "text": text, "entities": entities, "credit": credit, "creditEntities": c_entities}
+    if kind == "pageBlockTable":
+        return _rich_table(b, budget)
+    if kind == "pageBlockDetails":
+        header, h_entities = rich_text(b.get("header"), budget)
+        blocks = _rich_blocks(b.get("blocks"), budget, depth + 1)
+        return {"kind": "details", "header": header, "headerEntities": h_entities, "blocks": blocks, "open": b.get("is_open") is True}
+    if kind == "pageBlockCover":
+        blocks = _rich_blocks([b.get("cover")], budget, depth + 1)
+        if blocks:
+            return blocks[0]
+    if kind in ("pageBlockEmbeddedPost", "pageBlockCollage", "pageBlockSlideshow"):
+        return _rich_group(kind, b, budget, depth)
+    return _rich_placeholder(kind, b, budget)
+
+
+def _rich_blocks(raw_blocks, budget, depth):
+    if not isinstance(raw_blocks, list):
+        return []
+    if depth > RICH_DEPTH_MAX:
+        if raw_blocks:
+            budget.truncated = True
+        return []
+    out = []
+    for raw in raw_blocks:
+        if budget.truncated:
+            break
+        b = _obj(raw)
+        if not b:
+            continue
+        block = _rich_block(b, budget, depth)
+        if block is not None:
+            out.append(block)
+    return out
+
+
+def _rich_plain_lines(blocks, indent=""):
+    lines = []
+    for block in blocks:
+        kind = block.get("kind")
+        if kind in ("heading", "paragraph", "pre", "footer", "math", "thinking", "muted"):
+            text = block.get("text", "")
+            if text:
+                lines.append(indent + text)
+        elif kind == "list":
+            for item in block.get("items", []):
+                if item.get("checked") is True:
+                    marker = "[x]"
+                elif item.get("checked") is False:
+                    marker = "[ ]"
+                else:
+                    marker = item.get("label", "")
+                sub = _rich_plain_lines(item.get("blocks", []), "")
+                if sub:
+                    prefix = f"{marker} " if marker else ""
+                    lines.append(indent + prefix + sub[0])
+                    for extra in sub[1:]:
+                        lines.append(indent + "  " + extra)
+                elif marker:
+                    lines.append(indent + marker)
+        elif kind == "quote":
+            lines.extend(_rich_plain_lines(block.get("blocks", []), indent))
+            if block.get("credit"):
+                lines.append(indent + "— " + block["credit"])
+        elif kind in ("expandableQuote", "pullQuote"):
+            if block.get("text"):
+                lines.append(indent + block["text"])
+            if block.get("credit"):
+                lines.append(indent + "— " + block["credit"])
+        elif kind == "table":
+            if block.get("caption"):
+                lines.append(indent + block["caption"])
+            by_row = {}
+            for cell in block.get("cells", []):
+                if cell.get("hidden"):
+                    continue
+                by_row.setdefault(cell["row"], []).append(" ".join(cell.get("text", "").split()))
+            for r in sorted(by_row):
+                lines.append(indent + " | ".join(by_row[r]))
+        elif kind == "details":
+            if block.get("header"):
+                lines.append(indent + block["header"])
+            lines.extend(_rich_plain_lines(block.get("blocks", []), indent))
+        elif kind == "placeholder":
+            label = block.get("label", "")
+            text = block.get("text", "")
+            if label and text:
+                lines.append(indent + f"{label}: {text}")
+            elif label or text:
+                lines.append(indent + (label or text))
+    return lines
+
+
+def rich_message_view(value):
+    """Normalized view of a TDLib richMessage for the UI, with a plain-text rendering alongside."""
+    m = _obj(value)
+    budget = _RichBudget()
+    blocks = _rich_blocks(m.get("blocks"), budget, 0)
+    if budget.truncated:
+        blocks.append({"kind": "muted", "text": "…", "entities": []})
+    plain = "\n".join(_rich_plain_lines(blocks))
+    if len(plain) > RICH_TEXT_MAX:
+        plain = plain[:RICH_TEXT_MAX - 1] + "…"
+    return {
+        "kind": "rich",
+        "text": plain,
+        "entities": [],
+        "blocks": blocks,
+        "isFull": m.get("is_full") is not False,
+        "isRtl": m.get("is_rtl") is True,
+    }
+
+
 SERVICE_PREFIXES = ("messageChat", "messagePin", "messageBasicGroup", "messageSupergroup", "messageContactRegistered",
                     "messageCall", "messageVideoChat", "messageScreenshotTaken", "messageForumTopic",
                     "messageCustomServiceAction")
@@ -182,6 +775,8 @@ def content(value, files_root=""):
         if preview is not None:
             out["linkPreview"] = preview
         return out
+    if kind_name == "messageRichMessage":
+        return rich_message_view(c.get("message"))
     kind = CONTENT_KINDS.get(kind_name)
     if kind is None:
         kind = "service" if kind_name.startswith(SERVICE_PREFIXES) else "unsupported"
@@ -905,7 +1500,7 @@ def inline_result_view(value, files_root):
 
 def preview_text(summary):
     kind, text = summary.get("kind"), summary.get("text", "")
-    if kind in ("text", "emoji") or (kind == "service" and text):
+    if kind in ("text", "emoji") or (kind in ("service", "rich") and text):
         body = text
     elif kind == "sticker":
         body = f"{summary.get('emoji', '')} Sticker".strip()

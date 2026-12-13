@@ -769,5 +769,381 @@ class Bounds(unittest.TestCase):
         self.assertNotIn(2, s.users, "the users heard of first go")
 
 
+def rt_plain(text):
+    return {"@type": "richTextPlain", "text": text}
+
+
+def rich_msg(blocks, is_full=True, is_rtl=False):
+    return {"@type": "messageRichMessage",
+            "message": {"@type": "richMessage", "blocks": blocks, "is_full": is_full, "is_rtl": is_rtl}}
+
+
+class RichMessageBlocks(unittest.TestCase):
+    def test_every_drawn_block_type(self):
+        blocks = [
+            {"@type": "pageBlockTitle", "title": rt_plain("Title")},
+            {"@type": "pageBlockSubtitle", "subtitle": rt_plain("Sub")},
+            {"@type": "pageBlockHeader", "header": rt_plain("Head")},
+            {"@type": "pageBlockSubheader", "subheader": rt_plain("Subhead")},
+            {"@type": "pageBlockSectionHeading", "text": rt_plain("Sec"), "size": 3},
+            {"@type": "pageBlockSectionHeading", "text": rt_plain("Clamp"), "size": 99},
+            {"@type": "pageBlockKicker", "kicker": rt_plain("Kick")},
+            {"@type": "pageBlockParagraph", "text": rt_plain("Body")},
+            {"@type": "pageBlockPreformatted", "text": rt_plain("x = 1"), "language": "python"},
+            {"@type": "pageBlockList", "items": [
+                {"@type": "pageBlockListItem", "label": "", "type": "1", "value": 1, "has_checkbox": False, "is_checked": False,
+                 "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("One")}]},
+                {"@type": "pageBlockListItem", "label": "", "type": "", "value": 0, "has_checkbox": True, "is_checked": True,
+                 "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Done")}]},
+                {"@type": "pageBlockListItem", "label": "", "type": "", "value": 0, "has_checkbox": True, "is_checked": False,
+                 "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Todo")}]},
+                {"@type": "pageBlockListItem", "label": "", "type": "a", "value": 2, "has_checkbox": False, "is_checked": False,
+                 "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Letter")}]},
+                {"@type": "pageBlockListItem", "label": "", "type": "I", "value": 4, "has_checkbox": False, "is_checked": False,
+                 "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Roman")}]},
+            ]},
+            {"@type": "pageBlockBlockQuote",
+             "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Quoted")}],
+             "credit": rt_plain("Author")},
+            {"@type": "pageBlockExpandableBlockQuote", "text": rt_plain("Long quote"), "credit": rt_plain("Src")},
+            {"@type": "pageBlockPullQuote", "text": rt_plain("Highlight"), "credit": rt_plain("Ed")},
+            {"@type": "pageBlockTable", "caption": rt_plain("Stats"), "is_bordered": True, "is_striped": True, "is_compact": True,
+             "cells": [
+                 [{"@type": "pageBlockTableCell", "text": rt_plain("H1"), "is_header": True, "colspan": 1, "rowspan": 1,
+                   "align": {"@type": "pageBlockHorizontalAlignmentCenter"}, "valign": {"@type": "pageBlockVerticalAlignmentTop"}},
+                  {"@type": "pageBlockTableCell", "text": rt_plain("H2"), "is_header": True, "colspan": 1, "rowspan": 1,
+                   "align": {"@type": "pageBlockHorizontalAlignmentRight"}, "valign": {"@type": "pageBlockVerticalAlignmentBottom"}}],
+                 [{"@type": "pageBlockTableCell", "text": None, "is_header": False, "colspan": 1, "rowspan": 1},
+                  {"@type": "pageBlockTableCell", "text": rt_plain("V2"), "is_header": False, "colspan": 1, "rowspan": 1}],
+             ]},
+            {"@type": "pageBlockDetails", "header": rt_plain("More"), "is_open": True,
+             "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Inside")}]},
+            {"@type": "pageBlockDetails", "header": rt_plain("Closed"), "is_open": False,
+             "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Hidden")}]},
+            {"@type": "pageBlockDivider"},
+            {"@type": "pageBlockFooter", "footer": rt_plain("Foot")},
+            {"@type": "pageBlockMathematicalExpression", "expression": "a^2 + b^2 = c^2"},
+            {"@type": "pageBlockThinking", "text": rt_plain("Thinking...")},
+        ]
+        c = model.content(rich_msg(blocks))
+        self.assertEqual(c["kind"], "rich")
+        self.assertIs(c["isFull"], True)
+        self.assertIs(c["isRtl"], False)
+        kinds = [b["kind"] for b in c["blocks"]]
+        self.assertEqual(kinds, [
+            "heading", "heading", "heading", "heading", "heading", "heading", "heading",
+            "paragraph", "pre", "list", "quote", "expandableQuote", "pullQuote",
+            "table", "details", "details", "divider", "footer", "math", "thinking",
+        ])
+        self.assertEqual([(b["role"], b["level"]) for b in c["blocks"][:7]],
+                         [("title", 1), ("subtitle", 2), ("header", 2), ("subheader", 3),
+                          ("section", 3), ("section", 6), ("kicker", 6)])
+        self.assertEqual((c["blocks"][8]["language"], c["blocks"][8]["text"]), ("python", "x = 1"))
+        items = c["blocks"][9]["items"]
+        self.assertEqual([(i["label"], i["checked"]) for i in items],
+                         [("1.", None), ("", True), ("", False), ("b.", None), ("IV.", None)])
+        table = c["blocks"][13]
+        self.assertEqual((table["caption"], table["bordered"], table["striped"], table["compact"], table["cols"], table["rowCount"]),
+                         ("Stats", True, True, True, 2, 2))
+        self.assertEqual((table["cells"][0]["header"], table["cells"][0]["align"], table["cells"][0]["valign"]), (True, "center", "top"))
+        self.assertEqual((table["cells"][1]["align"], table["cells"][1]["valign"]), ("right", "bottom"))
+        self.assertIs(table["cells"][2]["hidden"], True)
+        self.assertIs(c["blocks"][14]["open"], True)
+        self.assertIs(c["blocks"][15]["open"], False)
+        self.assertEqual(c["blocks"][18]["text"], "a^2 + b^2 = c^2")
+        self.assertEqual(c["blocks"][19]["text"], "Thinking...")
+
+    def test_placeholder_and_unknown_blocks(self):
+        cap = {"@type": "pageBlockCaption", "text": rt_plain("A sunset"), "credit": rt_plain("Ann")}
+        blocks = [
+            {"@type": "pageBlockPhoto", "caption": cap},
+            {"@type": "pageBlockVideo", "caption": {"@type": "pageBlockCaption", "text": rt_plain("Clip")}},
+            {"@type": "pageBlockMap", "caption": {"@type": "pageBlockCaption", "text": rt_plain("Office")}},
+            {"@type": "pageBlockCollage", "blocks": [], "caption": {"@type": "pageBlockCaption", "text": rt_plain("Album")}},
+            {"@type": "pageBlockEmbedded", "url": "https://example.com/embed"},
+            {"@type": "pageBlockDocument", "document": {"file_name": "report.pdf"}},
+            {"@type": "pageBlockChatLink", "title": "Updates", "username": "updates"},
+            {"@type": "pageBlockUnsupported"},
+            {"@type": "pageBlockBrandNewFutureThing", "caption": {"@type": "pageBlockCaption", "text": rt_plain("Surprise")}},
+            {"@type": "pageBlockBrandNewEmpty"},
+        ]
+        c = model.content(rich_msg(blocks))
+        self.assertEqual([(b["kind"], b["label"], b["text"]) for b in c["blocks"]], [
+            ("placeholder", "Photo", "A sunset — Ann"),
+            ("placeholder", "Video", "Clip"),
+            ("placeholder", "Map", "Office"),
+            ("placeholder", "Collage", "Album"),
+            ("placeholder", "Embedded page", "https://example.com/embed"),
+            ("placeholder", "File", "report.pdf"),
+            ("placeholder", "Chat", "Updates"),
+            ("placeholder", "Unsupported block", ""),
+            ("placeholder", "Unsupported block", "Surprise"),
+            ("placeholder", "Unsupported block", ""),
+        ])
+
+    def test_nested_rich_text_with_emoji_utf16_offsets(self):
+        # "🔥 " is 3 UTF-16 code units (2 for the surrogate pair + 1 for the space).
+        tree = {"@type": "richTexts", "texts": [
+            rt_plain("🔥 "),
+            {"@type": "richTextBold", "text": {"@type": "richTexts", "texts": [
+                rt_plain("a "),
+                {"@type": "richTextItalic", "text": {"@type": "richTextUrl", "url": "https://example.com", "text": rt_plain("go")}},
+            ]}},
+            rt_plain(" "),
+            {"@type": "richTextCustomEmoji", "custom_emoji_id": "555", "alternative_text": "⭐"},
+            {"@type": "richTextSubscript", "text": rt_plain("2")},
+            {"@type": "richTextSuperscript", "text": rt_plain("3")},
+            {"@type": "richTextMarked", "text": rt_plain("!")},
+            {"@type": "richTextMention", "username": "ann", "text": rt_plain("Ann")},
+            {"@type": "richTextEmailAddress", "email_address": "a@b.co", "text": rt_plain("mail")},
+            {"@type": "richTextDiff", "old_text": rt_plain("old"), "text": rt_plain("new")},
+            {"@type": "richTextMathematicalExpression", "expression": "x+1"},
+        ]}
+        text, entities = model.rich_text(tree)
+        self.assertEqual(text, "🔥 a go ⭐23!Annmailold newx+1")
+        by_type = {e["type"]: e for e in entities}
+        self.assertEqual((by_type["bold"]["offset"], by_type["bold"]["length"]), (3, 4))
+        self.assertEqual((by_type["italic"]["offset"], by_type["italic"]["length"]), (5, 2))
+        self.assertEqual((by_type["textUrl"]["offset"], by_type["textUrl"]["length"], by_type["textUrl"]["url"]),
+                         (5, 2, "https://example.com"))
+        self.assertEqual((by_type["customEmoji"]["offset"], by_type["customEmoji"]["length"], by_type["customEmoji"]["customEmojiId"]),
+                         (8, 1, "555"))
+        self.assertEqual((by_type["subscript"]["offset"], by_type["subscript"]["length"]), (9, 1))
+        self.assertEqual((by_type["superscript"]["offset"], by_type["superscript"]["length"]), (10, 1))
+        self.assertEqual((by_type["marked"]["offset"], by_type["marked"]["length"]), (11, 1))
+        self.assertEqual((by_type["mention"]["username"], by_type["email"]["email"]), ("ann", "a@b.co"))
+        self.assertEqual((by_type["strikethrough"]["offset"], by_type["strikethrough"]["length"]), (19, 3))
+        self.assertEqual((by_type["code"]["offset"], by_type["code"]["length"]), (26, 3))
+
+    def test_wrong_types_degrade_to_empty(self):
+        self.assertEqual(model.content({"@type": "messageRichMessage", "message": "not a dict"}),
+                         {"kind": "rich", "text": "", "entities": [], "blocks": [], "isFull": True, "isRtl": False})
+        hostile = rich_msg([
+            None, 42, "junk", {"@type": 123},
+            {"@type": "pageBlockParagraph", "text": 999},
+            {"@type": "pageBlockSectionHeading", "text": {"@type": "richTextPlain", "text": 123}, "size": "big"},
+            {"@type": "pageBlockPreformatted", "text": None, "language": ["py"]},
+            {"@type": "pageBlockList", "items": "not a list"},
+            {"@type": "pageBlockList", "items": ["junk", {"@type": "pageBlockListItem", "label": 7, "blocks": "bad",
+                                                           "has_checkbox": "yes", "is_checked": 1, "type": 9, "value": "x"}]},
+            {"@type": "pageBlockTable", "caption": 5, "cells": "bad", "is_bordered": "yes"},
+            {"@type": "pageBlockTable", "cells": ["bad-row", ["bad-cell", {"@type": "pageBlockTableCell",
+                                                                           "text": {"@type": "richTextPlain", "text": "ok"},
+                                                                           "colspan": "huge", "rowspan": True, "align": 3, "valign": []}]]},
+            {"@type": "pageBlockDetails", "header": [], "blocks": 12, "is_open": "true"},
+            {"@type": "pageBlockPhoto", "caption": "wrong", "url": 123},
+            {"@type": "pageBlockMathematicalExpression", "expression": {"no": "str"}},
+        ], is_full="nope", is_rtl="nope")
+        c = model.content(hostile)
+        self.assertEqual(c["kind"], "rich")
+        self.assertIs(c["isFull"], True)
+        self.assertIs(c["isRtl"], False)
+        self.assertIn("ok", c["text"])
+
+    def test_limits_stop_and_append_one_muted_ellipsis(self):
+        # Depth limit (16): nested details 20 deep.
+        deep = {"@type": "pageBlockParagraph", "text": rt_plain("bottom")}
+        for i in range(20):
+            deep = {"@type": "pageBlockDetails", "header": rt_plain(f"L{i}"), "is_open": True, "blocks": [deep]}
+        c = model.content(rich_msg([deep, {"@type": "pageBlockParagraph", "text": rt_plain("after")}]))
+        self.assertEqual(c["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+        self.assertNotIn("bottom", c["text"])
+        self.assertNotIn("after", c["text"])
+
+        # Nested richText depth limit (64).
+        rt = rt_plain("deep")
+        for _ in range(model.RICH_TEXT_DEPTH_MAX + 4):
+            rt = {"@type": "richTextBold", "text": rt}
+        c_rt = model.content(rich_msg([{"@type": "pageBlockParagraph", "text": rt}]))
+        self.assertEqual(c_rt["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+
+        # Total blocks limit (2000).
+        many = [{"@type": "pageBlockParagraph", "text": rt_plain("x")} for _ in range(model.RICH_BLOCKS_MAX + 5)]
+        c_blocks = model.content(rich_msg(many))
+        self.assertEqual(len(c_blocks["blocks"]), model.RICH_BLOCKS_MAX + 1)
+        self.assertEqual(c_blocks["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+
+        # Table columns limit (50) and colspan/rowspan clamping.
+        wide_row = [{"@type": "pageBlockTableCell", "text": rt_plain("c"), "colspan": 1, "rowspan": 1}
+                    for _ in range(model.RICH_TABLE_COLS_MAX + 10)]
+        c_cols = model.content(rich_msg([{"@type": "pageBlockTable", "cells": [wide_row]}]))
+        self.assertEqual(c_cols["blocks"][0]["cols"], model.RICH_TABLE_COLS_MAX)
+        self.assertEqual(c_cols["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+
+        # Table rows limit (500).
+        tall = [[{"@type": "pageBlockTableCell", "text": rt_plain("r"), "colspan": 1, "rowspan": 1}]
+                for _ in range(model.RICH_TABLE_ROWS_MAX + 5)]
+        c_rows = model.content(rich_msg([{"@type": "pageBlockTable", "cells": tall}]))
+        self.assertEqual(c_rows["blocks"][0]["rowCount"], model.RICH_TABLE_ROWS_MAX)
+        self.assertEqual(c_rows["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+
+        # Excessive colspan and rowspan are clamped to the table dimensions.
+        clamped = model.content(rich_msg([{"@type": "pageBlockTable", "cells": [
+            [{"@type": "pageBlockTableCell", "text": rt_plain("A"), "colspan": 999, "rowspan": 999}],
+            [{"@type": "pageBlockTableCell", "text": rt_plain("B"), "colspan": 1, "rowspan": 1},
+             {"@type": "pageBlockTableCell", "text": rt_plain("C"), "colspan": 1, "rowspan": 1}],
+        ]}]))
+        first = clamped["blocks"][0]["cells"][0]
+        self.assertEqual((first["colspan"], first["rowspan"]), (2, 2))
+
+        # Text limit (32,768).
+        huge = [{"@type": "pageBlockParagraph", "text": rt_plain("a" * 20000)},
+                {"@type": "pageBlockParagraph", "text": rt_plain("b" * 20000)},
+                {"@type": "pageBlockParagraph", "text": rt_plain("never")}]
+        c_text = model.content(rich_msg(huge))
+        self.assertLessEqual(len(c_text["text"]), model.RICH_TEXT_MAX)
+        self.assertEqual(c_text["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+        self.assertNotIn("never", c_text["text"])
+
+    MUTED = {"kind": "muted", "text": "…", "entities": []}
+
+    def rich(self, *blocks):
+        return model.content(rich_msg(list(blocks)))
+
+    def paragraph(self, text):
+        return {"@type": "pageBlockParagraph", "text": rt_plain(text) if isinstance(text, str) else text}
+
+    def test_the_longest_message_telegram_allows_is_shown_whole(self):
+        c = self.rich(self.paragraph("a" * 32000), self.paragraph("b" * 768))
+        self.assertEqual([len(b["text"]) for b in c["blocks"]], [32000, 768])
+        self.assertTrue(c["text"].startswith("a" * 32000))
+
+    def test_sixteen_styles_and_sixteen_quotes_keep_everything(self):
+        styles = list(model.RICH_TEXT_STYLES) * 2
+        text = rt_plain("core")
+        for style in styles[:16]:
+            text = {"@type": "richTexts", "texts": [rt_plain("<"), {"@type": style, "text": text}, rt_plain(">")]}
+        quote = self.paragraph("bottom")
+        for _ in range(16):
+            quote = {"@type": "pageBlockBlockQuote", "blocks": [quote]}
+        c = self.rich(self.paragraph(text), quote, self.paragraph("after"))
+        self.assertEqual(c["text"], "<" * 16 + "core" + ">" * 16 + "\nbottom\nafter")
+        self.assertEqual(len(c["blocks"][0]["entities"]), 16)
+        self.assertNotIn(self.MUTED, c["blocks"])
+
+    def test_formatting_and_links_are_capped_across_a_message(self):
+        def styled(char):
+            text = rt_plain(char)
+            for style in (list(model.RICH_TEXT_STYLES) * 2)[:14]:
+                text = {"@type": style, "text": text}
+            return text
+
+        def linked(char):
+            return {"@type": "richTextUrl", "url": "https://example.com/" + "é" * 2000, "text": rt_plain(char)}
+
+        for make in (styled, linked):
+            blocks = [self.paragraph({"@type": "richTexts", "texts": [make("x") for _ in range(30)]}) for _ in range(500)]
+            c = self.rich(*blocks)
+            entities = [e for b in c["blocks"] for e in b["entities"]]
+            self.assertLessEqual(len(entities), model.RICH_ENTITIES_MAX)
+            self.assertLessEqual(sum(len(e.get("url", "").encode()) for e in entities), model.RICH_LINKS_MAX)
+            self.assertEqual(sum(len(b["text"]) for b in c["blocks"]), 15000, "the text itself stays")
+            self.assertNotIn(self.MUTED, c["blocks"])
+
+    def test_spans_make_the_columns_of_a_table(self):
+        def cell(text, colspan=1, rowspan=1):
+            return {"@type": "pageBlockTableCell", "text": rt_plain(text), "colspan": colspan, "rowspan": rowspan}
+
+        def table(*rows):
+            t = self.rich({"@type": "pageBlockTable", "cells": list(rows)})["blocks"][0]
+            return t["cols"], {c["text"]: (c["row"], c["col"], c["colspan"], c["rowspan"]) for c in t["cells"]}
+
+        self.assertEqual(table([cell("Name", rowspan=2), cell("Scores", colspan=2)], [cell("Math"), cell("Art")]),
+                         (3, {"Name": (0, 0, 1, 2), "Scores": (0, 1, 2, 1), "Math": (1, 1, 1, 1), "Art": (1, 2, 1, 1)}))
+        self.assertEqual(table([cell("All", colspan=100)], [cell("a"), cell("b")]),
+                         (2, {"All": (0, 0, 2, 1), "a": (1, 0, 1, 1), "b": (1, 1, 1, 1)}))
+        cols, cells = table([cell("Wide", colspan=100), cell("Last")])
+        self.assertEqual(cells["Last"][1] + 1, cols)
+        self.assertLessEqual(cols, model.RICH_TABLE_COLS_MAX)
+
+    def test_posts_collages_and_covers_show_what_they_hold(self):
+        caption = {"@type": "pageBlockCaption", "text": rt_plain("Caption")}
+        photo = {"@type": "pageBlockPhoto", "caption": {"@type": "pageBlockCaption", "text": rt_plain("Sea")}}
+        c = self.rich({"@type": "pageBlockEmbeddedPost", "author": "Ann", "url": "https://example.com/1",
+                       "blocks": [self.paragraph("Post body")], "caption": caption},
+                      {"@type": "pageBlockCollage", "blocks": [photo, self.paragraph("Note")], "caption": caption},
+                      {"@type": "pageBlockSlideshow", "blocks": [photo]},
+                      {"@type": "pageBlockCover", "cover": photo},
+                      {"@type": "pageBlockCover", "cover": self.paragraph("Cover text")},
+                      {"@type": "pageBlockCover", "cover": None})
+        self.assertEqual([b["kind"] for b in c["blocks"]], ["quote", "quote", "quote", "placeholder", "paragraph", "placeholder"])
+        self.assertEqual(c["text"], "Embedded post: Ann — https://example.com/1\nPost body\nCaption\nCollage: Caption\nPhoto: Sea\nNote\n"
+                                    "Slideshow\nPhoto: Sea\nPhoto: Sea\nCover text\nCover")
+
+    def test_every_cut_is_marked(self):
+        full = "a" * model.RICH_TEXT_MAX
+        cell = {"@type": "pageBlockTableCell", "text": rt_plain("more")}
+        self.assertNotIn(self.MUTED, self.rich(self.paragraph(full))["blocks"], "nothing was cut")
+        for last in ([self.paragraph({"@type": "richTexts", "texts": [rt_plain(full), rt_plain("more")]})],
+                     [{"@type": "pageBlockTable", "cells": [[dict(cell, text=rt_plain(full)), cell]]}],
+                     [{"@type": "pageBlockMathematicalExpression", "expression": full + "+1"}],
+                     [self.paragraph({"@type": "richTextMathematicalExpression", "expression": full + "+1"})]):
+            c = self.rich(*last)
+            self.assertEqual(c["blocks"][-1], self.MUTED)
+            self.assertNotIn("more", c["text"])
+        articles = [{"title": f"T{i}"} for i in range(21)]
+        self.assertTrue(self.rich({"@type": "pageBlockRelatedArticles", "articles": articles})["text"].endswith("T19 · …"))
+
+    def test_plain_text_of_table_nested_list_and_preview(self):
+        blocks = [
+            {"@type": "pageBlockTable", "caption": rt_plain("Scores"), "cells": [
+                [{"@type": "pageBlockTableCell", "text": rt_plain("Name"), "is_header": True},
+                 {"@type": "pageBlockTableCell", "text": rt_plain("Pts"), "is_header": True}],
+                [{"@type": "pageBlockTableCell", "text": rt_plain("Ann")},
+                 {"@type": "pageBlockTableCell", "text": rt_plain("10")}],
+            ]},
+            {"@type": "pageBlockList", "items": [
+                {"@type": "pageBlockListItem", "label": "1.", "has_checkbox": False, "is_checked": False,
+                 "blocks": [
+                     {"@type": "pageBlockParagraph", "text": rt_plain("Parent")},
+                     {"@type": "pageBlockList", "items": [
+                         {"@type": "pageBlockListItem", "label": "", "has_checkbox": True, "is_checked": True,
+                          "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Child")}]},
+                     ]},
+                 ]},
+            ]},
+            {"@type": "pageBlockDetails", "header": rt_plain("Summary"), "is_open": False,
+             "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Detail body")}]},
+            {"@type": "pageBlockBlockQuote",
+             "blocks": [{"@type": "pageBlockParagraph", "text": rt_plain("Wise words")}],
+             "credit": rt_plain("Sage")},
+        ]
+        c = model.content(rich_msg(blocks))
+        self.assertEqual(c["text"], "Scores\nName | Pts\nAnn | 10\n1. Parent\n  [x] Child\nSummary\nDetail body\nWise words\n— Sage")
+        self.assertTrue(model.preview_text(c).startswith("Scores Name | Pts Ann | 10"))
+
+    def test_cells_are_capped_across_a_message(self):
+        row = [{"@type": "pageBlockTableCell", "text": rt_plain("x"), "colspan": 1, "rowspan": 999} for _ in range(3)]
+        rows = [row] + [[{"@type": "pageBlockTableCell", "text": rt_plain(""), "colspan": 1, "rowspan": 1}] * 50 for _ in range(499)]
+        c = model.content(rich_msg([{"@type": "pageBlockTable", "cells": rows}, {"@type": "pageBlockTable", "cells": rows}]))
+        tables = [b for b in c["blocks"] if b["kind"] == "table"]
+        self.assertLessEqual(sum(len(t["cells"]) for t in tables), model.RICH_CELLS_MAX)
+        self.assertEqual(c["blocks"][-1], {"kind": "muted", "text": "…", "entities": []})
+        for t in tables:
+            self.assertTrue(all(x["row"] + x["rowspan"] <= t["rowCount"] for x in t["cells"]))
+
+    def test_bot_command_is_a_link_only_when_it_is_what_is_shown(self):
+        def entities(shown, command):
+            return model.rich_text({"@type": "richTextBotCommand", "text": rt_plain(shown), "bot_command": command})
+
+        self.assertEqual(entities("/start", "/start"), ("/start", [{"type": "botCommand", "offset": 0, "length": 6}]))
+        self.assertEqual(entities("", "/start"), ("/start", [{"type": "botCommand", "offset": 0, "length": 6}]))
+        self.assertEqual(entities("See photos", "I owe you money"), ("See photos", []))
+
+    def test_is_full_false_and_edited_rich_message(self):
+        cut = model.content(rich_msg([{"@type": "pageBlockParagraph", "text": rt_plain("Part 1")}], is_full=False, is_rtl=True))
+        self.assertIs(cut["isFull"], False)
+        self.assertIs(cut["isRtl"], True)
+
+        s = model.State()
+        events = s.apply({"@type": "updateMessageContent", "chat_id": 42, "message_id": 7,
+                          "new_content": rich_msg([{"@type": "pageBlockParagraph", "text": rt_plain("Edited")}], is_full=True)})
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event"], "messageContent")
+        self.assertEqual(events[0]["content"]["kind"], "rich")
+        self.assertEqual(events[0]["content"]["text"], "Edited")
+        self.assertIs(events[0]["content"]["isFull"], True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

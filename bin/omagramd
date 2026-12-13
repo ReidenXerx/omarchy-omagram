@@ -1571,6 +1571,19 @@ class Daemon:
         self.td_send({"@type": "getMessageViewers", "chat_id": arg_int(args, "chatId"), "message_id": arg_int(args, "messageId", 1)},
                      client, rid, listed)
 
+    def cmd_message_full_rich(self, client, rid, args):
+        """Fetch the complete content of a truncated rich message, sent to every window as an edit would be."""
+        chat_id, message_id = arg_int(args, "chatId"), arg_int(args, "messageId", 1)
+
+        def loaded(event):
+            if not model._obj(event, "richMessage"):
+                raise BadRequest("Telegram did not return the full message")
+            body = model.content({"@type": "messageRichMessage", "message": event}, self.state.files_root)
+            self.broadcast({"event": "messageContent", "chatId": chat_id, "messageId": message_id, "content": body})
+            return {}
+        self.td_send({"@type": "getFullRichMessage", "chat_id": chat_id, "message_id": message_id},
+                     client, rid, loaded)
+
     def cmd_chat_message_by_date(self, client, rid, args):
         """The last message sent in a chat by a date, in seconds: where going to a date lands."""
         self.td_send({"@type": "getChatMessageByDate", "chat_id": arg_int(args, "chatId"), "date": arg_int(args, "date", 0, INT32_MAX)},
@@ -3658,6 +3671,7 @@ COMMANDS = {
     "chat.scheduled": ("cmd_chat_scheduled", True),
     "message.reschedule": ("cmd_message_reschedule", True),
     "message.translate": ("cmd_message_translate", True),
+    "message.fullRich": ("cmd_message_full_rich", True),
     "gifs.saved": ("cmd_gifs_saved", True),
     "gifs.search": ("cmd_gifs_search", True),
     "message.sendGif": ("cmd_message_send_gif", True),
