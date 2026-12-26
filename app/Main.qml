@@ -95,6 +95,8 @@ Scope {
   property var globalStatus: ({})
   property string connection: ""           // how the service reaches Telegram: "proxy", "connecting", "ready"…
   property bool settingsOpen: false
+  // The chat list put away in a wide window: the chat gets the whole window until it is asked for.
+  property bool sidebarCollapsed: false
 
   // Voice and video messages, videos and music play at 1×, 1.5× or 2× (Qt keeps a voice's pitch);
   // the choice is kept in the settings for the next time.
@@ -103,6 +105,12 @@ Scope {
     omagram.playbackRate = Model.nextSpeed(omagram.playbackRate)
     service.request("settings.playback", { rate: omagram.playbackRate })
     return omagram.playbackRate
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    if (omagram.sidebarCollapsed === collapsed) return
+    omagram.sidebarCollapsed = collapsed
+    service.request("settings.sidebar", { collapsed: collapsed })
   }
 
   function applySettings(view) {
@@ -117,6 +125,7 @@ Scope {
     omagram.stealthChats = Model.idList(view.settings.stealth)
     omagram.emojiState = view.settings.emoji || ({ tone: 0, recents: ({}) })
     omagram.soundStyle = (view.settings.sounds || {}).style || "drop"
+    omagram.sidebarCollapsed = view.settings.sidebarCollapsed === true
   }
 
   // What downloads by itself as it comes on screen (Model.autoDownload); kept in the settings.
@@ -864,10 +873,11 @@ Scope {
       // A menu or the forward dialog has the keyboard: the window's shortcuts wait.
       readonly property bool modal: chatView.modalOpen || chatList.modalOpen || forwardPicker.visible || newChat.visible
 
-      Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.search"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: { mainScope.listInFront = true; chatList.focusSearch() } }
+      Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.search"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: { mainScope.revealList(); chatList.focusSearch() } }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.previousChat"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: chatList.step(-1) }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.nextChat"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: chatList.step(1) }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.focusList"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: mainScope.showList() }
+      Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.chatList"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: mainScope.toggleChatList() }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.focusMessages"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: { if (omagram.openChat) mainScope.listInFront = false; chatView.focusMessages() } }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.focusComposer"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: { if (omagram.openChat) mainScope.listInFront = false; chatView.focusComposer() } }
       Shortcut { sequences: Keymap.keysFor(omagram.shortcuts, "window.nextTab"); enabled: !omagram.settingsOpen && !mainScope.modal; onActivated: chatList.tabStep(1) }
@@ -875,7 +885,7 @@ Scope {
       Shortcut {
         sequences: Keymap.keysFor(omagram.shortcuts, "window.searchInChat")
         enabled: !!omagram.openChat && !omagram.settingsOpen && !mainScope.modal
-        onActivated: { mainScope.listInFront = true; chatList.searchInChat(omagram.openChatId, omagram.openChat ? omagram.openChat.title : "") }
+        onActivated: { mainScope.revealList(); chatList.searchInChat(omagram.openChatId, omagram.openChat ? omagram.openChat.title : "") }
       }
       Shortcut {
         sequences: Keymap.keysFor(omagram.shortcuts, "window.newChat")
@@ -936,7 +946,25 @@ Scope {
       // list (the back button, its shortcut, search) brings the list forward.
       readonly property bool onePane: width < 620
       property bool listInFront: true
-      function showList() { mainScope.listInFront = true; chatList.focusList() }
+      function revealList() {
+        if (!mainScope.onePane && omagram.sidebarCollapsed) omagram.setSidebarCollapsed(false)
+        mainScope.listInFront = true
+      }
+      function showList() { mainScope.revealList(); chatList.focusList() }
+      function toggleChatList() {
+        if (mainScope.onePane) {
+          if (mainScope.listInFront && omagram.openChat) {
+            mainScope.listInFront = false
+            chatView.focusComposer()
+          } else {
+            mainScope.showList()
+          }
+          return
+        }
+        omagram.setSidebarCollapsed(!omagram.sidebarCollapsed)
+        if (omagram.sidebarCollapsed) { if (omagram.openChat) chatView.focusComposer() }
+        else chatList.focusList()
+      }
 
       Connections {
         target: omagram
@@ -953,7 +981,7 @@ Scope {
         ChatList {
           id: chatList
           app: omagram
-          visible: !mainScope.onePane || mainScope.listInFront || !omagram.openChat
+          visible: mainScope.onePane ? (mainScope.listInFront || !omagram.openChat) : !omagram.sidebarCollapsed
           Layout.preferredWidth: mainScope.onePane ? -1 : Math.max(280, Math.min(380, mainScope.width * 0.32))
           Layout.fillWidth: mainScope.onePane
           Layout.fillHeight: true
@@ -992,7 +1020,7 @@ Scope {
         }
 
         Rectangle {
-          visible: !mainScope.onePane
+          visible: !mainScope.onePane && !omagram.sidebarCollapsed
           Layout.preferredWidth: 1
           Layout.fillHeight: true
           color: omagram.border
@@ -1005,6 +1033,8 @@ Scope {
           client: service
           visible: !chatList.visible || !mainScope.onePane
           listButton: mainScope.onePane
+          sidebarButton: !mainScope.onePane
+          sidebarCollapsed: omagram.sidebarCollapsed
           Layout.fillWidth: true
           Layout.fillHeight: true
           chat: omagram.openChat
@@ -1012,8 +1042,9 @@ Scope {
           nowMs: omagram.nowMs
           onLoadOlder: if (omagram.openChatId && !chatView.scheduledOpen) omagram.loadHistory(omagram.openChatId, Model.oldestId(omagram.messagesFor(omagram.openChatId)))
           blocked: forwardPicker.visible || chatList.modalOpen || newChat.visible
-          onSearchRequested: function (text) { mainScope.listInFront = true; chatList.searchFor(text) }
-          onSearchInChatRequested: { mainScope.listInFront = true; chatList.searchInChat(omagram.openChatId, Model.chatTitle(omagram.openChat, omagram.meId)) }
+          onSearchRequested: function (text) { mainScope.revealList(); chatList.searchFor(text) }
+          onSearchInChatRequested: { mainScope.revealList(); chatList.searchInChat(omagram.openChatId, Model.chatTitle(omagram.openChat, omagram.meId)) }
+          onSidebarToggleRequested: mainScope.toggleChatList()
           onForwardRequested: function (fromChatId, messageIds) { forwardPicker.open(fromChatId, messageIds) }
           onToList: mainScope.showList()
         }

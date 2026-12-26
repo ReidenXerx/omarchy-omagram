@@ -66,7 +66,7 @@ BINDS_MAX = 4 * 1024 * 1024
 def empty():
     return {"shortcuts": {}, "globalShortcuts": {}, "playbackRate": 1, "autoDownload": dict(DOWNLOADS_DEFAULT),
             "reactionsSeen": True, "emoji": {"tone": 0, "recents": {}}, "sounds": {"style": SOUND_DEFAULT, "variants": {}},
-            "quiet": False, "stealth": []}
+            "quiet": False, "stealth": [], "sidebarCollapsed": False}
 
 
 # ---------------------------------------------------------------- key combinations for Hyprland
@@ -186,6 +186,11 @@ def check(value, strict=True):
         bad("quiet is true or false")
     else:
         out["quiet"] = quiet
+    sidebar_collapsed = value.get("sidebarCollapsed", False)   # the chat list put away in a wide window
+    if not isinstance(sidebar_collapsed, bool):
+        bad("sidebarCollapsed is true or false")
+    else:
+        out["sidebarCollapsed"] = sidebar_collapsed
     stealth = value.get("stealth", [])   # chats read in secret: nothing marks them read, nothing says you are typing
     if not isinstance(stealth, list) or len(stealth) > STEALTH_MAX:
         bad(f"stealth is a list of at most {STEALTH_MAX} chat ids")

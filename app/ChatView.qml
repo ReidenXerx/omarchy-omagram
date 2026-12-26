@@ -45,9 +45,13 @@ FocusScope {
 
   signal loadOlder()
   signal toList()
+  signal sidebarToggleRequested()
   // Set by the window when it is too narrow for the chat list beside the chat: the header then
   // has a back button to the list, and the chat's info covers the chat instead of sitting beside it.
   property bool listButton: false
+  // Set by the window in a wide layout: the chat list can be put away and brought back here.
+  property bool sidebarButton: false
+  property bool sidebarCollapsed: false
   // Too narrow for key hints beside every label: buttons show the label alone (the hints stay in tooltips and Settings).
   readonly property bool compact: root.width < Style.space(640)
   signal searchRequested(string text)
@@ -1829,6 +1833,39 @@ FocusScope {
     font.pixelSize: Style.font.body
   }
 
+  // A wide window can put the chat list away: this button sits at the top left, by the header
+  // when a chat is open and on its own when none is, and brings the list back.
+  Item {
+    id: sidebarToggle
+    readonly property bool shown: root.sidebarButton
+    visible: shown
+    anchors.left: parent.left
+    anchors.leftMargin: Style.space(8)
+    anchors.top: parent.top
+    anchors.topMargin: (Style.space(56) - Style.space(32)) / 2
+    width: shown ? Style.space(32) : 0
+    height: Style.space(32)
+    z: 1
+
+    // md-page-layout-sidebar-left U+F06FD
+    Text {
+      anchors.centerIn: parent
+      text: String.fromCodePoint(0xF06FD)
+      color: sidebarArea.containsMouse ? app.foreground : app.muted
+      font.family: app.glyphFamily
+      font.pixelSize: Style.font.title
+    }
+    MouseArea {
+      id: sidebarArea
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.sidebarToggleRequested()
+      onContainsMouseChanged: if (containsMouse) root.flash((root.sidebarCollapsed ? "Show" : "Hide") + " the chat list   "
+                                                          + Keymap.label(Keymap.keysFor(app.shortcuts, "window.chatList")[0] || ""))
+    }
+  }
+
   ColumnLayout {
     anchors.left: parent.left
     anchors.top: parent.top
@@ -1849,7 +1886,7 @@ FocusScope {
         id: backButton
         readonly property bool shown: root.topicId > 0 || root.scheduledOpen || root.listButton
         anchors.left: parent.left
-        anchors.leftMargin: Style.space(8)
+        anchors.leftMargin: root.sidebarButton ? Style.space(40) : Style.space(8)
         anchors.verticalCenter: parent.verticalCenter
         width: backButton.shown ? Style.space(32) : 0
         height: Style.space(32)

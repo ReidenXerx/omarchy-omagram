@@ -100,17 +100,19 @@ class Checking(unittest.TestCase):
                                              "globalShortcuts": {"global.quickReply": "SUPER + ALT + M"}, "playbackRate": 1,
                                              "autoDownload": {"photos": True, "gifs": True, "videos": 0, "files": 0},
                                              "reactionsSeen": True, "emoji": {"tone": 0, "recents": {}},
-                                             "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": []})
+                                             "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": [],
+                                             "sidebarCollapsed": False})
         self.assertEqual(prefs.check(dict(good, sounds={"style": "off", "variants": {"500": 3}}))["sounds"], {"style": "off", "variants": {"500": 3}})
         mine = {"tone": 2, "recents": {"emoji:👍": {"c": 1.5, "t": 1789000000000}, "kaomoji:(╯°□°）╯︵ ┻━┻": {"c": 1, "t": 1789000000001}}}
         self.assertEqual(prefs.check(dict(good, emoji=mine))["emoji"], mine)
         self.assertEqual([prefs.check(dict(good, playbackRate=r))["playbackRate"] for r in (1, 1.5, 2)], [1, 1.5, 2])
         self.assertIs(prefs.check(dict(good, reactionsSeen=False))["reactionsSeen"], False)
+        self.assertIs(prefs.check(dict(good, sidebarCollapsed=True))["sidebarCollapsed"], True)
         mine = {"photos": False, "gifs": True, "videos": 50, "files": 10}
         self.assertEqual(prefs.check(dict(good, autoDownload=mine))["autoDownload"], mine)
         for bad in ([], {"shortcuts": []}, {"playbackRate": 3}, {"playbackRate": True}, {"playbackRate": "2"},
                     {"autoDownload": []}, {"autoDownload": {"videos": 20}}, {"autoDownload": {"photos": 1}}, {"autoDownload": {"files": True}},
-                    {"reactionsSeen": "yes"}, {"reactionsSeen": 1},
+                    {"reactionsSeen": "yes"}, {"reactionsSeen": 1}, {"sidebarCollapsed": "yes"}, {"sidebarCollapsed": 1},
                     {"emoji": []}, {"emoji": {"tone": 6}}, {"emoji": {"tone": True}}, {"emoji": {"recents": {"flag:x": {"c": 1, "t": 1}}}},
                     {"emoji": {"recents": {"emoji:": {"c": 1, "t": 1}}}}, {"emoji": {"recents": {"emoji:x": {"c": 0, "t": 1}}}},
                     {"sounds": []}, {"sounds": {"style": "trumpet"}}, {"sounds": {"variants": {"ann": 1}}}, {"sounds": {"variants": {"5": 0}}},
@@ -131,7 +133,8 @@ class Checking(unittest.TestCase):
         self.assertEqual(prefs.check(mixed, strict=False),
                          {"shortcuts": {"window.voice": ["Ctrl+Alt+V"]}, "globalShortcuts": {"global.quickReply": "SUPER + M"},
                           "playbackRate": 1, "autoDownload": {"photos": True, "gifs": True, "videos": 50, "files": 0},
-                          "reactionsSeen": True, "emoji": {"tone": 0, "recents": {}}, "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": []})
+                          "reactionsSeen": True, "emoji": {"tone": 0, "recents": {}}, "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": [],
+                          "sidebarCollapsed": False})
         self.assertEqual(prefs.check("junk", strict=False), prefs.empty())
         # A style from before the pops (a bell, a plucked string...) comes back as the default, the tunes you changed kept.
         self.assertEqual(prefs.check({"sounds": {"style": "glass", "variants": {"7": 2}}}, strict=False)["sounds"],

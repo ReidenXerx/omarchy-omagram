@@ -70,6 +70,7 @@ var ACTIONS = [
   { id: "window.mute", label: "Mute or unmute the open chat", keys: ["Ctrl+Shift+M"] },
   { id: "window.pinnedMessage", label: "Go to the pinned message", keys: ["Ctrl+Shift+P"] },
   { id: "window.chatInfo", label: "Show or hide the chat's info", keys: ["Ctrl+I"] },
+  { id: "window.chatList", label: "Show or hide the chat list", keys: ["Ctrl+Shift+C"] },
   { id: "window.newChat", label: "Start a chat, a group or a channel", keys: ["Ctrl+Shift+N"] },
   { id: "window.topicList", label: "Back to a forum's topics, or from comments to their post", keys: ["Alt+Left"] },
   { id: "window.stories", label: "Watch stories", keys: ["Ctrl+Shift+S"] },

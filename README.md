@@ -57,7 +57,9 @@
   Your chat with yourself is Saved Messages, and a forum group opens on its topics; a channel
   post's comments and the replies to a message open the same way (`c`, or the bar under it).
   Mark a whole chat read from the ✓✓ button above it, its menu or its info, and block or unblock
-  a person (or a bot) from the same menu or info. In a narrow window the chat list and the chat take
+  a person (or a bot) from the same menu or info. In a wide window the sidebar button at the top
+  left (`Ctrl+Shift+C`) puts the chat list away and brings it back, letting the open chat use the
+  whole window. In a narrow window the chat list and the chat take
   turns, with a back arrow above the chat, and the buttons beside the message box that no longer
   fit move into a ⋯ menu.
 - **Chat info** — a panel (`Ctrl+I`) with a person's bio, username and phone, or a group's
@@ -212,6 +214,7 @@ own keys never change, so a bad choice can always be undone. Your choices are ke
 | `Alt+↑` / `Alt+↓` | previous / next chat |
 | `Ctrl+PgUp` / `Ctrl+PgDn`, `Ctrl+[` / `Ctrl+]` | previous / next folder tab |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | chat list / messages / composer |
+| `Ctrl+Shift+C` | show or hide the chat list in a wide window |
 | `Ctrl+;` or `Ctrl+.` | the emoji panel: emoji, symbols and kaomoji by name |
 | `Ctrl+M` | jump to the next message that mentions you |
 | `Ctrl+Shift+E` | jump to the next reaction to your messages you have not seen |
