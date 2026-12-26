@@ -2016,7 +2016,8 @@ class Settings(Harness):
         self.assertEqual(hello["settings"], {"shortcuts": {}, "globalShortcuts": {}, "playbackRate": 1,
                                              "autoDownload": {"photos": True, "gifs": True, "videos": 0, "files": 0},
                                              "reactionsSeen": True, "emoji": {"tone": 0, "recents": {}},
-                                             "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": []})
+                                             "sounds": {"style": "drop", "variants": {}}, "quiet": False, "stealth": [],
+                                             "sidebarCollapsed": False})
         self.assertEqual(hello["globalStatus"]["global.quickReply"], "off")
         other = self.connect()
         answer = self.request(self.conn, 2, "settings.set", settings={"shortcuts": {"window.voice": ["Ctrl+Alt+V"]}})
@@ -2063,6 +2064,11 @@ class Settings(Harness):
         self.assertTrue(self.request(self.conn, 63, "settings.set", settings={"shortcuts": {}})["ok"])
         self.assertEqual(json.loads(self.d.prefs.SETTINGS.read_text())["sounds"], {"style": "knock", "variants": {"500": 1}},
                          "the shortcuts page leaves it alone")
+        self.assertIs(self.request(self.conn, 64, "settings.sidebar", collapsed=True)["result"]["settings"]["sidebarCollapsed"], True)
+        self.assertTrue(self.request(self.conn, 65, "settings.set", settings={"shortcuts": {}})["ok"])
+        self.assertIs(json.loads(self.d.prefs.SETTINGS.read_text())["sidebarCollapsed"], True,
+                      "the shortcuts page leaves the chat list put away")
+        self.assertFalse(self.request(self.conn, 66, "settings.sidebar", collapsed="yes")["ok"])
 
     def test_global_shortcuts_are_registered_and_registered_again(self):
         answer = self.request(self.conn, 5, "settings.set",
